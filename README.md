@@ -1,12 +1,12 @@
-# HTML Weaver
+# Peach 🍑
 
 > 像画 PPT 一样画 HTML。
 
-HTML Weaver 是一个面向 **已有 HTML** 的 AI 原生可视化编辑器。它不把“重新生成整页”当作修改，而是在 DOM/CSS 与用户意图之间建立 Visual AST，通过 Typed Patch、浏览器原生 Reflow 和逐次验证，让用户稳定修改文字、图片、模块和布局。
+Peach 是一个面向 **已有 HTML** 的 AI 原生可视化编辑器。名字取自 **Patch**——每一次修改都是一个精准的 patch，只改你动的那部分。它不把“重新生成整页”当作修改，而是在 DOM/CSS 与用户意图之间建立 Visual AST，通过 Typed Patch、浏览器原生 Reflow 和逐次验证，让用户稳定修改文字、图片、模块和布局。
 
 ## 产品目标
 
-生成网页已经很便宜，可靠地修改网页仍然很贵。HTML Weaver 希望做到：
+生成网页已经很便宜，可靠地修改网页仍然很贵。Peach 希望做到：
 
 - 改叶子，不伤枝干；
 - 改枝干，叶子自动重排；
