@@ -188,7 +188,7 @@ Reve、ReDesign、Qwen-Image-Layered、LayerD 等研究和产品正在沿着不�
 
 > 我做的每一次修改，都不会毁掉已经满意的部分。
 
-这就是 HTML Weaver 想补上的那一层。
+这就是 Peach 想补上的那一层。
 
 不是另一个网页生成器，而是 AI 生成之后，真正让用户接管结果的编辑器。
 

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">Peach favicon</title>
+  <defs>
+    <linearGradient id="p" x1="13" y1="13" x2="51" y2="58" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFB783"/><stop offset="1" stop-color="#EC5863"/>
+    </linearGradient>
+    <mask id="n">
+      <rect width="64" height="64" fill="white"/>
+      <path fill="black" d="M47 21.5 48.6 24.8l3.6.5-2.6 2.5.6 3.6-3.2-1.7-3.2 1.7.6-3.6-2.6-2.5 3.6-.5L47 21.5Z"/>
+    </mask>
+  </defs>
+  <path fill="#3A2134" d="M31 18C25 10 17 7 10 9c2 8 10 14 20 12l1-3Z"/>
+  <path fill="none" stroke="#3A2134" stroke-linecap="round" stroke-width="3.5" d="M31 21c0-7 4-11 9-15"/>
+  <path fill="url(#p)" mask="url(#n)" d="M32 21C23 12 10 14 5 26 0 39 7 51 19 58c5 3 10 4 13 2 3 2 8 1 13-2 12-7 19-19 14-32-5-12-18-14-27-5Z"/>
+  <path fill="none" stroke="#CB4556" stroke-linecap="round" stroke-width="2.4" opacity=".65" d="M32 22c-3 10-3 24 0 37"/>
+</svg>

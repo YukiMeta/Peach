@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Peach symbol</title>
+  <desc id="desc">A refined rounded peach with a fixed star-shaped negative space.</desc>
+  <defs>
+    <linearGradient id="peach-fill" x1="58" y1="55" x2="196" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFBC8A"/>
+      <stop offset="0.48" stop-color="#FF806C"/>
+      <stop offset="1" stop-color="#E95161"/>
+    </linearGradient>
+    <linearGradient id="leaf-fill" x1="87" y1="27" x2="138" y2="74" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6C385F"/>
+      <stop offset="1" stop-color="#352031"/>
+    </linearGradient>
+    <mask id="star-notch">
+      <rect width="256" height="256" fill="white"/>
+      <path fill="black" d="M188 86 194.3 99.3l14.6 1.9-10.6 10.1 2.6 14.5-12.9-7-12.9 7 2.6-14.5-10.6-10.1 14.6-1.9L188 86Z"/>
+    </mask>
+    <clipPath id="body-clip">
+      <path d="M128 76C102 48 62 54 40 90 18 128 34 176 70 207c19 16 40 22 58 12 18 10 39 4 58-12 36-31 52-79 30-117-22-36-62-42-88-14Z"/>
+    </clipPath>
+  </defs>
+
+  <path fill="url(#leaf-fill)" d="M126 65C104 39 76 27 51 34c7 28 34 47 70 42l5-11Z"/>
+  <path fill="none" stroke="#352031" stroke-linecap="round" stroke-width="9" d="M127 76c1-24 12-39 29-51"/>
+  <path fill="url(#peach-fill)" mask="url(#star-notch)" d="M128 76C102 48 62 54 40 90 18 128 34 176 70 207c19 16 40 22 58 12 18 10 39 4 58-12 36-31 52-79 30-117-22-36-62-42-88-14Z"/>
+  <path clip-path="url(#body-clip)" fill="none" stroke="#FFD6B9" stroke-linecap="round" stroke-width="8" opacity=".34" d="M62 99c-18 35-6 77 25 101"/>
+  <path fill="none" stroke="#CE495A" stroke-linecap="round" stroke-width="7" opacity=".58" d="M128 77c-12 40-13 92 0 139"/>
+</svg>

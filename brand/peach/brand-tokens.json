@@ -1,0 +1,26 @@
+{
+  "brand": "Peach by Luckie",
+  "color": {
+    "peach-coral": "#FF806C",
+    "peach-light": "#FFBC8A",
+    "peach-deep": "#E95161",
+    "lucky-yellow": "#FFCB63",
+    "plum-ink": "#352031",
+    "plum-soft": "#6C385F",
+    "cream": "#FFF8F2",
+    "muted-plum": "#8A667F"
+  },
+  "gradient": {
+    "peach": "linear-gradient(135deg, #FFBC8A 0%, #FF806C 48%, #E95161 100%)",
+    "plum": "linear-gradient(135deg, #4B2943 0%, #271521 100%)"
+  },
+  "type": {
+    "latin": "Manrope, Avenir Next, Inter, sans-serif",
+    "cjk": "Noto Sans SC, PingFang SC, sans-serif"
+  },
+  "radius": {
+    "control": 12,
+    "card": 24,
+    "app-icon": 228
+  }
+}

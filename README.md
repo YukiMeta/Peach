@@ -1,8 +1,12 @@
+<p align="center">
+  <img src="brand/peach/svg/peach-wordmark-horizontal.svg" alt="Peach by Luckie" width="620" />
+</p>
+
 # Peach 🍑
 
 > 像画 PPT 一样画 HTML。
 
-Peach 是一个面向 **已有 HTML** 的 AI 原生可视化编辑器。名字取自 **Patch**——每一次修改都是一个精准的 patch，只改你动的那部分。它不把“重新生成整页”当作修改，而是在 DOM/CSS 与用户意图之间建立 Visual AST，通过 Typed Patch、浏览器原生 Reflow 和逐次验证，让用户稳定修改文字、图片、模块和布局。
+Peach 是 Luckie 推出的、面向 **已有 HTML** 的 AI 原生可视化编辑器。名字既来自桃子的品牌意象，也呼应 **Patch**——每一次修改都是一个精准的局部 patch，只改你动的那部分。它不把“重新生成整页”当作修改，而是在 DOM/CSS 与用户意图之间建立 Visual AST，通过 Typed Patch、浏览器原生 Reflow 和逐次验证，让用户稳定修改文字、图片、模块和布局。
 
 ## 产品目标
 
@@ -44,6 +48,8 @@ Peach 是一个面向 **已有 HTML** 的 AI 原生可视化编辑器。名字�
 
 - [产品 PR 稿](docs/product-prd.md)
 - [技术方案 v2.0 定稿](docs/technical-architecture-v2.md)
+- [Peach 品牌视觉规范](brand/peach/brand-guide.html)
+- [品牌资源说明](brand/peach/README.md)
 
 ## 当前代码状态
 

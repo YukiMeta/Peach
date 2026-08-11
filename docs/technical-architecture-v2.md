@@ -1,8 +1,8 @@
-# HTML Weaver 技术方案 v2.0 定稿
+# Peach 技术方案 v2.0 定稿
 
 ## 1. 架构结论
 
-HTML Weaver 的技术核心不是“用视觉模型重新识别一个网页”，而是：
+Peach 的技术核心不是“用视觉模型重新识别一个网页”，而是：
 
 > DOM/CSS 提供事实，Visual AST 表达编辑语义，浏览器负责真实布局，Typed Patch 负责最小修改，Validator 负责证明没有误伤。
 

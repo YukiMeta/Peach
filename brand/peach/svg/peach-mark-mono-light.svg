@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 288 288" role="img" aria-label="Peach monochrome light mark">
+  <defs>
+    <mask id="notch"><rect width="288" height="288" fill="white"/><path fill="black" d="M202 103 208.3 116.3l14.6 1.9-10.6 10.1 2.6 14.5-12.9-7-12.9 7 2.6-14.5-10.6-10.1 14.6-1.9L202 103Z"/></mask>
+  </defs>
+  <rect x="24" y="24" width="240" height="240" rx="12" fill="none" stroke="#FFF8F2" stroke-width="4"/>
+  <g fill="#352031" stroke="#FFF8F2" stroke-width="4"><rect x="17" y="17" width="14" height="14" rx="3"/><rect x="257" y="17" width="14" height="14" rx="3"/><rect x="17" y="257" width="14" height="14" rx="3"/><rect x="257" y="257" width="14" height="14" rx="3"/></g>
+  <path fill="#FFF8F2" d="M140 82c-22-26-50-38-75-31 7 28 34 47 70 42l5-11Z"/>
+  <path fill="none" stroke="#FFF8F2" stroke-linecap="round" stroke-width="9" d="M141 93c1-24 12-39 29-51"/>
+  <path fill="#FFF8F2" mask="url(#notch)" d="M142 93c-26-28-66-22-88 14-22 38-6 86 30 117 19 16 40 22 58 12 18 10 39 4 58-12 36-31 52-79 30-117-22-36-62-42-88-14Z"/>
+  <path fill="none" stroke="#352031" stroke-linecap="round" stroke-width="7" opacity=".55" d="M142 94c-12 40-13 92 0 139"/>
+</svg>

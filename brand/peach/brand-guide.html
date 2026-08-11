@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Peach by Luckie — Brand Guide</title>
+  <style>
+    :root {
+      --coral: #ff806c;
+      --light: #ffbc8a;
+      --deep: #e95161;
+      --yellow: #ffcb63;
+      --plum: #352031;
+      --soft-plum: #6c385f;
+      --cream: #fff8f2;
+      --muted: #8a667f;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--plum);
+      background: var(--cream);
+      font-family: "Avenir Next", Manrope, Inter, "PingFang SC", sans-serif;
+    }
+    main { width: min(1180px, calc(100% - 48px)); margin: 0 auto; padding: 72px 0 120px; }
+    .eyebrow { color: var(--deep); font-size: 13px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; }
+    h1 { max-width: 800px; margin: 22px 0 18px; font-size: clamp(54px, 6.4vw, 84px); line-height: 1.07; letter-spacing: -.05em; text-wrap: balance; }
+    h2 { margin: 0 0 22px; font-size: 30px; line-height: 1.25; letter-spacing: -.03em; }
+    p { max-width: 760px; color: var(--muted); font-size: 17.5px; line-height: 1.9; }
+    section { margin-top: 88px; }
+    .hero { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, .65fr); gap: 48px; align-items: center; min-height: 620px; }
+    .hero-mark { width: 100%; max-width: 400px; justify-self: end; filter: drop-shadow(0 24px 50px rgba(53,32,49,.12)); }
+    .tagline { margin-top: 34px; color: var(--plum); font-size: 24px; font-weight: 650; line-height: 1.55; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+    .card { min-height: 360px; padding: 36px; border: 1px solid rgba(53,32,49,.12); border-radius: 28px; background: #fff; display: grid; place-items: center; }
+    .card.dark { background: var(--plum); }
+    .card img { width: min(100%, 280px); max-height: 280px; }
+    .card.wide img { width: min(100%, 760px); max-width: 760px; }
+    .wide { grid-column: 1 / -1; }
+    .swatches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+    .swatch { overflow: hidden; border: 1px solid rgba(53,32,49,.1); border-radius: 22px; background: #fff; }
+    .swatch-color { aspect-ratio: 1.55; }
+    .swatch-meta { padding: 18px; font-weight: 650; }
+    .swatch-meta small { display: block; margin-top: 7px; color: var(--muted); font-weight: 500; }
+    .rule { display: grid; grid-template-columns: 220px 1fr; gap: 36px; padding: 28px 0; border-top: 1px solid rgba(53,32,49,.14); }
+    .rule strong { font-size: 19px; }
+    .rule span { color: var(--muted); font-size: 17px; line-height: 1.6; }
+    .type-sample { padding: 52px; border-radius: 28px; color: var(--cream); background: var(--plum); }
+    .type-sample .big { font-size: clamp(46px, 7vw, 86px); font-weight: 700; line-height: 1.1; letter-spacing: -.05em; }
+    .type-sample .cn { margin-top: 30px; color: #ffd8c4; font-size: 28px; font-weight: 650; line-height: 1.55; }
+    @media (max-width: 780px) {
+      main { width: min(100% - 28px, 1180px); padding-top: 36px; }
+      .hero { grid-template-columns: 1fr; min-height: auto; }
+      .hero-mark { justify-self: start; max-width: 340px; }
+      .grid, .swatches { grid-template-columns: 1fr; }
+      .wide { grid-column: auto; }
+      .rule { grid-template-columns: 1fr; gap: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <section class="hero">
+      <div>
+        <div class="eyebrow">Peach by Luckie · Visual identity v1.0</div>
+        <h1>Change one piece.<br />Keep the rest.</h1>
+        <p class="tagline">只改这一块，其余保持原样。</p>
+        <p>Peach 是一款像画 PPT 一样修改 HTML 的可视化编辑器。桃子带来亲近感，选框表达直接操控，固定在右上象限的星形负空间则代表一次精确、可控、不会伤及整体的局部修改。</p>
+      </div>
+      <img class="hero-mark" src="svg/peach-mark.svg" alt="Peach logo" />
+    </section>
+
+    <section>
+      <div class="eyebrow">Logo system</div>
+      <h2>一套标志，适配不同距离</h2>
+      <div class="grid">
+        <div class="card wide"><img src="svg/peach-wordmark-horizontal.svg" alt="Horizontal Peach logo" /></div>
+        <div class="card"><img src="svg/peach-mark.svg" alt="Peach framed mark" /></div>
+        <div class="card"><img src="svg/peach-symbol.svg" alt="Peach symbol" /></div>
+        <div class="card"><img src="svg/peach-mark-mono-dark.svg" alt="Monochrome dark Peach mark" /></div>
+        <div class="card dark"><img src="svg/peach-mark-mono-light.svg" alt="Monochrome light Peach mark" /></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="eyebrow">Product icon</div>
+      <h2>App 图标与小尺寸图形</h2>
+      <div class="grid">
+        <div class="card dark"><img src="svg/peach-app-icon.svg" alt="Peach app icon" /></div>
+        <div class="card"><img style="width:128px" src="svg/peach-favicon.svg" alt="Peach favicon" /></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="eyebrow">Color</div>
+      <h2>蜜桃的温度，编辑器的克制</h2>
+      <div class="swatches">
+        <div class="swatch"><div class="swatch-color" style="background:#ff806c"></div><div class="swatch-meta">Peach Coral<small>#FF806C</small></div></div>
+        <div class="swatch"><div class="swatch-color" style="background:#ffbc8a"></div><div class="swatch-meta">Peach Light<small>#FFBC8A</small></div></div>
+        <div class="swatch"><div class="swatch-color" style="background:#e95161"></div><div class="swatch-meta">Peach Deep<small>#E95161</small></div></div>
+        <div class="swatch"><div class="swatch-color" style="background:#352031"></div><div class="swatch-meta">Plum Ink<small>#352031</small></div></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="eyebrow">Typography</div>
+      <h2>圆润，但不幼稚</h2>
+      <div class="type-sample">
+        <div class="big">peach<br />makes HTML yours.</div>
+        <div class="cn">像画 PPT 一样修改 HTML。</div>
+      </div>
+      <p>英文优先使用 Manrope / Avenir Next，中文优先使用 Noto Sans SC / 苹方。标题采用紧凑字距，正文保持宽松行距。</p>
+    </section>
+
+    <section>
+      <div class="eyebrow">Usage</div>
+      <h2>标志使用规则</h2>
+      <div class="rule"><strong>星星使用固定坐标</strong><span>它不是贴纸或装饰物，不能独立移动、旋转、缩放或靠近边缘。所有版本都固定在桃子右上象限。</span></div>
+      <div class="rule"><strong>保留印刷安全距离</strong><span>星星与桃子外轮廓之间至少保留星星外径的 30%；印刷时负空间最窄处不得小于 1.2 mm。</span></div>
+      <div class="rule"><strong>48 px 是分界线</strong><span>48 px 以上使用带选框的主标；更小的尺寸切换为 favicon 图形，避免控制点和边框糊成一团。</span></div>
+      <div class="rule"><strong>优先使用奶油白</strong><span>全彩标志默认放在 Cream 或纯白背景上；深色背景使用 App icon 或单色浅色版本。</span></div>
+      <div class="rule"><strong>不改变桃子比例</strong><span>禁止拉伸、增加投影、添加描边或把普通咬痕替换星形缺口。</span></div>
+    </section>
+  </main>
+</body>
+</html>

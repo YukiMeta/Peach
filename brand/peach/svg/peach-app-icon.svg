@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">Peach app icon</title>
+  <desc id="desc">A rounded peach with a fixed star inside an editor selection frame on a deep plum background.</desc>
+  <defs>
+    <linearGradient id="app-bg" x1="120" y1="70" x2="900" y2="980" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4B2943"/>
+      <stop offset="1" stop-color="#271521"/>
+    </linearGradient>
+    <linearGradient id="peach-fill" x1="260" y1="230" x2="770" y2="830" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFC08D"/>
+      <stop offset=".46" stop-color="#FF806C"/>
+      <stop offset="1" stop-color="#E95161"/>
+    </linearGradient>
+    <mask id="star-notch">
+      <rect width="1024" height="1024" fill="white"/>
+      <path fill="black" d="M716 374 734.2 412.9l42.7 5.3-31.4 29.4 8.1 42.2L716 469l-37.6 20.8 8.1-42.2-31.4-29.4 42.7-5.3L716 374Z"/>
+    </mask>
+  </defs>
+  <rect width="1024" height="1024" rx="228" fill="url(#app-bg)"/>
+  <rect x="150" y="150" width="724" height="724" rx="48" fill="none" stroke="#FFF3E9" stroke-width="14" opacity=".94"/>
+  <g fill="#34202F" stroke="#FFF3E9" stroke-width="14">
+    <rect x="125" y="125" width="50" height="50" rx="12"/>
+    <rect x="849" y="125" width="50" height="50" rx="12"/>
+    <rect x="125" y="849" width="50" height="50" rx="12"/>
+    <rect x="849" y="849" width="50" height="50" rx="12"/>
+  </g>
+  <path fill="#FFCB63" d="M507 308c-74-87-169-127-253-104 24 95 115 158 237 143l16-39Z"/>
+  <path fill="none" stroke="#FFF3E9" stroke-linecap="round" stroke-width="31" d="M511 346c3-81 40-132 98-173"/>
+  <path fill="url(#peach-fill)" mask="url(#star-notch)" d="M514 346c-88-94-223-71-298 51-75 129-21 291 101 397 65 55 136 76 197 42 61 34 132 13 197-42 122-106 176-268 101-397-75-122-210-145-298-51Z"/>
+  <path fill="none" stroke="#C84456" stroke-linecap="round" stroke-width="25" opacity=".55" d="M514 350c-42 136-44 310 0 480"/>
+</svg>
