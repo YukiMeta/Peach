@@ -17,8 +17,8 @@ export type BlockType =
   | 'testimonial'
   | 'footer';
 
-// Layout modes for dual rendering
-export type LayoutMode = 'flow' | 'fixed';
+// Layout modes for dual rendering (deprecated — use vast LayoutMode)
+export type PageLayoutMode = 'flow' | 'fixed';
 
 // Share formats
 export type ShareFormat = 'web' | 'card' | 'pdf' | 'ppt';
@@ -113,7 +113,7 @@ export interface PageConfig {
   description: string;
   meta: PageMeta;
   theme: Theme;
-  layout: LayoutMode;
+  layout: PageLayoutMode;
   shareFormat: ShareFormat;
 }
 
@@ -147,7 +147,7 @@ export interface EditorState {
   document: Document;
   selectedBlockId: ID | null;
   expandedBlockIds: ID[];
-  previewMode: LayoutMode;
+  previewMode: PageLayoutMode;
   isDirty: boolean;
   undoStack: Document[];
   redoStack: Document[];

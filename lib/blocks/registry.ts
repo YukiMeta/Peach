@@ -194,8 +194,8 @@ export const StatsBlock: BlockSchema = {
       key: 'layout',
       label: 'Layout',
       type: 'select',
-      options: ['grid-2', 'grid-3', 'grid-4'],
-      defaultValue: 'grid-4',
+      options: ['grid-3', 'grid-2', 'grid-2'],
+      defaultValue: 'grid-3',
     },
     {
       key: 'visible',
@@ -208,7 +208,7 @@ export const StatsBlock: BlockSchema = {
     { key: 'title', label: 'Section Title', type: 'text', required: false, placeholder: 'By the Numbers', maxLength: 100 },
   ],
   defaultConfig: {
-    layout: 'grid-4',
+    layout: 'grid-3',
     visible: true,
     theme: 'default'
   },

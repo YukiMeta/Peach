@@ -32,7 +32,7 @@ export async function generatePage(prompt: GenerationPrompt): Promise<GeneratedP
     title: prompt.topic,
     description: `AI-generated ${prompt.purpose} page`,
     meta: {
-      author: 'HTML-Weaver AI',
+      author: 'Peach AI',
       createdAt: new Date(),
       updatedAt: new Date(),
       version: 1,

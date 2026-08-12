@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "HTML-Weaver - AI 原生 HTML 编辑器",
-  description: "进可替代 PPT/Word，退可作为现代 Dreamweaver。核心思想：改参数，不改代码。",
+  title: "Peach 🍑 - 像画 PPT 一样画 HTML",
+  description: "面向已有 HTML 的 AI 原生可视化编辑器。模型负责看懂，Layout 系统负责不把页面改坏。",
 };
 
 export default function RootLayout({

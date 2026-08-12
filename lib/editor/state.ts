@@ -428,7 +428,7 @@ export function useEditorState() {
   useEffect(() => {
     if (state.isDirty) {
       const timeout = setTimeout(() => {
-        localStorage.setItem('html-weaver-draft', JSON.stringify(state.document));
+        localStorage.setItem('peach-draft', JSON.stringify(state.document));
       }, 1000);
       return () => clearTimeout(timeout);
     }
@@ -436,7 +436,7 @@ export function useEditorState() {
 
   // Load from localStorage on mount
   useEffect(() => {
-    const saved = localStorage.getItem('html-weaver-draft');
+    const saved = localStorage.getItem('peach-draft');
     if (saved) {
       try {
         const document = JSON.parse(saved);
