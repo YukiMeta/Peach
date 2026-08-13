@@ -300,6 +300,8 @@ export default function EditorPage() {
         // Convert old block document to HTML string for import
         const html = documentToHTML(result.document);
         await handleImport(html, `${prompt.topic}.html`);
+      } catch (err) {
+        console.error('AI generation failed:', err);
       } finally {
         dispatch({ type: 'SET_GENERATING', generating: false });
         dispatch({ type: 'SHOW_GENERATION_MODAL', show: false });
