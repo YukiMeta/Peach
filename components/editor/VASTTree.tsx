@@ -72,7 +72,7 @@ export default function VASTTree({
     <div className="h-full overflow-auto">
       <div className="p-4">
         <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wide mb-3">
-          页面结构
+          图层
         </h3>
 
         {/* Modules */}
@@ -89,16 +89,10 @@ export default function VASTTree({
           />
         ))}
 
-        {/* Node count */}
+        {/* Hint */}
         <div className="mt-4 pt-3 border-t border-gray-200">
-          <p className="text-xs text-gray-400">
-            {Object.keys(ast.nodes).length} 个节点 · {ast.modules.length} 个模块
-          </p>
-          {ast.modules.length === 0 && (
-            <p className="text-xs text-amber-500 mt-1">
-              未检测到模块 — 可能页面结构较简单
-            </p>
-          )}
+          <p className="text-xs text-gray-400">点击画布元素选中</p>
+          <p className="text-xs text-gray-400 mt-0.5">双击文字可直接编辑</p>
         </div>
       </div>
     </div>

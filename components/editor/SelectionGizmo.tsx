@@ -24,6 +24,8 @@ interface SelectionGizmoProps {
   nodeId: string | null;
   /** Selected element's tagName (lowercase). */
   tagName: string;
+  /** Human-readable label shown on the selection badge (text snippet or kind). */
+  label: string;
   /** Offset to subtract from parent coords to get iframe-local (readBox) coords. */
   iframeOffset: { x: number; y: number };
   /** Current absolute rotation of the element, in degrees. */
@@ -41,7 +43,7 @@ interface SelectionGizmoProps {
 }
 
 const MIN_SIZE = 4;
-const HANDLE_SIZE = 10;
+const HANDLE_SIZE = 12;
 const CLICK_THRESHOLD = 3; // px
 
 const RESIZE_HANDLES: { id: ResizeHandle; style: CSSProperties; cursor: string }[] = [
@@ -101,6 +103,7 @@ export default function SelectionGizmo({
   selectedBox,
   nodeId,
   tagName,
+  label,
   iframeOffset,
   rotation,
   onMove,
@@ -194,7 +197,7 @@ export default function SelectionGizmo({
       {/* Selection box — move drag surface */}
       <div
         data-tag={tagName}
-        className="absolute border-2 border-blue-500"
+        className="absolute border-2 border-blue-500 bg-blue-500/20"
         style={{
           left: box.x,
           top: box.y,
@@ -202,12 +205,23 @@ export default function SelectionGizmo({
           height: box.height,
           pointerEvents: 'auto',
           cursor: 'move',
+          boxShadow: '0 0 0 1px rgba(59,130,246,0.25), 0 2px 10px rgba(59,130,246,0.20)',
         }}
         onPointerDown={(e) => startDrag(e, 'move', null)}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
       >
+        {/* Name badge — always inside the top-left so it never clips */}
+        {label && (
+          <div
+            className="absolute left-0 top-0 rounded-br bg-blue-600 px-1.5 py-0.5 text-[10px] font-medium leading-none text-white"
+            style={{ pointerEvents: 'none' }}
+          >
+            {label}
+          </div>
+        )}
+
         {/* 8 resize handles */}
         {RESIZE_HANDLES.map((h) => (
           <div

@@ -82,13 +82,12 @@ export default function PropertyPanel({ node, onCommand }: PropertyPanelProps) {
       <div className="p-4">
         {/* Header */}
         <div className="mb-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-gray-900">
-              {node.role || kindLabel}
-            </h3>
-            <span className="text-xs text-gray-400 font-mono">{node.id}</span>
-          </div>
-          <p className="text-xs text-gray-500 mt-0.5">{kindLabel}</p>
+          <h3 className="text-sm font-semibold text-gray-900 truncate">
+            {node.content?.text?.trim().slice(0, 24) || kindLabel}
+          </h3>
+          <p className="text-xs text-gray-500 mt-0.5">
+            {node.role ? `${kindLabel} · ${node.role}` : kindLabel}
+          </p>
         </div>
 
         {/* Tabs */}

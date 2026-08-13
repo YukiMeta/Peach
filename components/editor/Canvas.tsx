@@ -8,6 +8,7 @@ import {
   createMoveCommand,
   createResizeCommand,
   createRotateCommand,
+  createSetTextCommand,
   queryById,
 } from '@/lib/editor/commands';
 import type { EditCommand } from '@/lib/editor/commands';
@@ -31,6 +32,7 @@ interface SelectionState {
   /** Offset to subtract from parent coords to get iframe-local (readBox) coords. */
   iframeOffset: { x: number; y: number };
   tagName: string;
+  label: string;
   rotation: number;
 }
 
@@ -38,8 +40,23 @@ const EMPTY_SELECTION: SelectionState = {
   box: null,
   iframeOffset: { x: 0, y: 0 },
   tagName: '',
+  label: '',
   rotation: 0,
 };
+
+// Human-readable fallback label when an element has no text of its own.
+const TAG_KIND_LABEL: Record<string, string> = {
+  h1: '标题', h2: '标题', h3: '标题', h4: '标题', h5: '标题', h6: '标题',
+  p: '段落', span: '文字', a: '链接', button: '按钮', img: '图片',
+  svg: '图标', section: '区域', div: '容器', nav: '导航', footer: '页脚',
+  header: '页头', main: '主体', article: '卡片', li: '列表项', ul: '列表', ol: '列表',
+};
+
+function labelForElement(el: HTMLElement): string {
+  const text = (el.textContent || '').trim().replace(/\s+/g, ' ');
+  if (text) return text.length > 16 ? text.slice(0, 16) + '…' : text;
+  return TAG_KIND_LABEL[el.tagName.toLowerCase()] || el.tagName.toLowerCase();
+}
 
 /**
  * Isolated iframe canvas for rendering imported HTML.
@@ -76,6 +93,11 @@ export default function Canvas({
     onIframeReadyRef.current = onIframeReady;
   }, [onIframeReady]);
 
+  const onCommandRef = useRef(onCommand);
+  useEffect(() => {
+    onCommandRef.current = onCommand;
+  }, [onCommand]);
+
   // Click-to-select (and deselect on empty canvas) + hover preview.
   const setupIframeInteraction = useCallback((iframe: HTMLIFrameElement) => {
     const doc = iframe.contentDocument;
@@ -109,6 +131,85 @@ export default function Canvas({
       const vastEl = target.closest('[data-vast-id]');
       if (vastEl && !vastEl.hasAttribute('data-peach-highlight')) {
         (vastEl as HTMLElement).style.outline = '';
+      }
+    });
+
+    // ── Inline text editing (double-click a leaf text node) ──
+    // Runs entirely in the sandboxed iframe. On double-click we make the node
+    // contentEditable, let the user type, then commit on blur/Enter (or cancel
+    // on Escape) via createSetTextCommand.
+    let editingNodeId: string | null = null;
+    let editingOriginal: string | null = null;
+
+    const finishEdit = (commit: boolean) => {
+      const nodeId = editingNodeId;
+      const original = editingOriginal;
+      editingNodeId = null;
+      editingOriginal = null;
+      if (!nodeId) return;
+
+      const editing = doc.querySelector(`[data-vast-id="${nodeId}"]`) as HTMLElement | null;
+      if (!editing) return;
+      editing.removeAttribute('contenteditable');
+
+      if (commit && original !== null) {
+        const newText = editing.textContent || '';
+        // Restore the original first so createSetTextCommand captures it lazily
+        // as the "old" value; its apply() then sets the new text (undo restores).
+        editing.textContent = original;
+        if (newText !== original) {
+          onCommandRef.current(createSetTextCommand(nodeId, newText));
+        }
+      }
+    };
+
+    doc.addEventListener('dblclick', (e) => {
+      const target = e.target as HTMLElement;
+      const vastEl = target.closest('[data-vast-id]');
+      if (!vastEl) return;
+
+      // Only leaf, text-bearing nodes are inline-editable (a heading, paragraph,
+      // span, link …). Containers with element children are skipped.
+      if (vastEl.children.length > 0) return;
+      const tag = vastEl.tagName.toLowerCase();
+      if (['img', 'svg', 'canvas', 'video', 'picture', 'input', 'button', 'select', 'textarea'].includes(tag)) return;
+      if (!(vastEl.textContent || '').trim()) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      editingNodeId = vastEl.getAttribute('data-vast-id');
+      editingOriginal = vastEl.textContent || '';
+      vastEl.setAttribute('contenteditable', 'true');
+      (vastEl as HTMLElement).focus();
+      const sel = doc.defaultView?.getSelection?.();
+      if (sel) {
+        const range = doc.createRange();
+        range.selectNodeContents(vastEl);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    });
+
+    doc.addEventListener('keydown', (e) => {
+      if (!editingNodeId) return;
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        finishEdit(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        finishEdit(false);
+      }
+    });
+
+    // Commit when focus leaves the edited node (click elsewhere on the canvas).
+    // `focusout` targets the element losing focus (the contenteditable itself),
+    // so we compare against `editing` directly rather than a containment check.
+    doc.addEventListener('focusout', (e) => {
+      if (!editingNodeId) return;
+      const editing = doc.querySelector(`[data-vast-id="${editingNodeId}"]`);
+      if (editing && e.target === editing) {
+        finishEdit(true);
       }
     });
   }, []);
@@ -180,6 +281,7 @@ export default function Canvas({
       },
       iframeOffset,
       tagName: el.tagName.toLowerCase(),
+      label: labelForElement(el),
       rotation: readTransform(el).rotateDeg,
     });
   }, [selectedNodeId]);
@@ -281,6 +383,7 @@ export default function Canvas({
         selectedBox={selection.box}
         nodeId={selectedNodeId}
         tagName={selection.tagName}
+        label={selection.label}
         iframeOffset={selection.iframeOffset}
         rotation={selection.rotation}
         onMove={handleMove}
