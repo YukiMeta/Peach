@@ -1,390 +1,297 @@
 'use client';
 
-import { useState, useCallback, useEffect, useReducer } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Sparkles,
   Undo,
   Redo,
   Download,
-  Layout,
-  PanelLeft,
-  PanelRight,
+  Monitor,
+  Smartphone,
 } from 'lucide-react';
-import { importHTML, parseFullDocument } from '@/lib/importer/html-importer';
+import { parseFullDocument } from '@/lib/importer/html-importer';
 import { compileVisualAST } from '@/lib/vast/compiler';
-import type { VisualAST, VisualNode } from '@/lib/vast/types';
-import type { PatchTransaction, VisualPatch } from '@/lib/vast/patch';
-import type { PageSnapshot } from '@/lib/snapshot/dom-snapshot';
+import type { VisualAST } from '@/lib/vast/types';
+import { captureFullSnapshot } from '@/lib/snapshot/dom-snapshot';
+import type { EditCommand } from '@/lib/editor/commands';
 import {
-  createPatchLog,
-  pushPatch,
-  undoPatch,
-  redoPatch,
-} from '@/lib/patch/patch-engine';
+  createEditHistory,
+  createDeleteNodeCommand,
+} from '@/lib/editor/commands';
 
 import ImportPanel from '@/components/editor/ImportPanel';
 import Canvas from '@/components/editor/Canvas';
 import VASTTree from '@/components/editor/VASTTree';
 import PropertyPanel from '@/components/editor/PropertyPanel';
+import Toolbar from '@/components/editor/Toolbar';
 import GenerationModal from '@/components/editor/GenerationModal';
 import { generatePage, GenerationPrompt } from '@/lib/editor/generator';
 
-// ── State ────────────────────────────────────────────────────
-
-interface EditorAppState {
-  // Import
-  htmlSource: string;
-  htmlCleaned: string;
-  sourceName: string;
-  isImported: boolean;
-  isImporting: boolean;
-
-  // VAST
-  ast: VisualAST | null;
-
-  // Selection
-  selectedNodeId: string | null;
-  expandedModules: Set<string>;
-
-  // Undo/Redo
-  patchLog: ReturnType<typeof createPatchLog>;
-
-  // Generation (legacy)
-  showGenerationModal: boolean;
-  isGenerating: boolean;
-}
-
-type EditorAction =
-  | { type: 'START_IMPORT' }
-  | { type: 'IMPORT_DONE'; htmlSource: string; htmlCleaned: string; ast: VisualAST; sourceName: string }
-  | { type: 'SET_HTML'; html: string }
-  | { type: 'SELECT_NODE'; nodeId: string | null }
-  | { type: 'TOGGLE_MODULE'; moduleId: string }
-  | { type: 'APPLY_PATCH'; transaction: PatchTransaction }
-  | { type: 'UNDO' }
-  | { type: 'REDO' }
-  | { type: 'SHOW_GENERATION_MODAL'; show: boolean }
-  | { type: 'SET_GENERATING'; generating: boolean };
-
-function initialState(): EditorAppState {
-  return {
-    htmlSource: '',
-    htmlCleaned: '',
-    sourceName: '',
-    isImported: false,
-    isImporting: false,
-    ast: null,
-    selectedNodeId: null,
-    expandedModules: new Set(),
-    patchLog: createPatchLog(),
-    showGenerationModal: false,
-    isGenerating: false,
-  };
-}
-
-function editorReducer(state: EditorAppState, action: EditorAction): EditorAppState {
-  switch (action.type) {
-    case 'START_IMPORT':
-      return { ...state, isImporting: true };
-
-    case 'IMPORT_DONE':
-      return {
-        ...state,
-        isImporting: false,
-        isImported: true,
-        htmlSource: action.htmlSource,
-        htmlCleaned: action.htmlCleaned,
-        ast: action.ast,
-        sourceName: action.sourceName,
-        // Auto-expand all modules
-        expandedModules: new Set(action.ast.modules.map((m) => m.id)),
-      };
-
-    case 'SET_HTML':
-      return { ...state, htmlCleaned: action.html };
-
-    case 'SELECT_NODE':
-      return { ...state, selectedNodeId: action.nodeId };
-
-    case 'TOGGLE_MODULE': {
-      const next = new Set(state.expandedModules);
-      if (next.has(action.moduleId)) {
-        next.delete(action.moduleId);
-      } else {
-        next.add(action.moduleId);
-      }
-      return { ...state, expandedModules: next };
-    }
-
-    case 'APPLY_PATCH':
-      return {
-        ...state,
-        patchLog: pushPatch(state.patchLog, action.transaction),
-      };
-
-    case 'UNDO':
-      return { ...state, patchLog: state.patchLog }; // Handled via callback
-
-    case 'REDO':
-      return { ...state, patchLog: state.patchLog }; // Handled via callback
-
-    case 'SHOW_GENERATION_MODAL':
-      return { ...state, showGenerationModal: action.show };
-
-    case 'SET_GENERATING':
-      return { ...state, isGenerating: action.generating };
-
-    default:
-      return state;
-  }
-}
-
-// ── Page Component ───────────────────────────────────────────
-
 export default function EditorPage() {
-  const [state, dispatch] = useReducer(editorReducer, null, initialState);
-  const [iframeEl, setIframeEl] = useState<HTMLIFrameElement | null>(null);
+  // ── Import state ────────────────────────────────────────────
+  const [htmlCleaned, setHtmlCleaned] = useState('');
+  const [sourceName, setSourceName] = useState('');
+  const [isImported, setIsImported] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
 
-  // ── Import Handler ──────────────────────────────────────────
+  // ── Editor state ────────────────────────────────────────────
+  const [ast, setAst] = useState<VisualAST | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [expandedModules, setExpandedModules] = useState<Set<string>>(new Set());
+  const [revision, setRevision] = useState(0);
+  const [previewMode, setPreviewMode] = useState<'desktop' | 'mobile'>('desktop');
 
-  const handleImport = useCallback(async (html: string, source: string) => {
-    dispatch({ type: 'START_IMPORT' });
+  // ── Legacy AI generation ────────────────────────────────────
+  const [showGenerationModal, setShowGenerationModal] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
 
+  // ── Mutable refs (live iframe + command history) ────────────
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const historyRef = useRef(createEditHistory());
+  // Bumped after each push/undo/redo so the undo/redo buttons re-read their
+  // disabled state (the history object itself is mutated in place).
+  const [historyVersion, setHistoryVersion] = useState(0);
+
+  // ── Snapshot capture: iframe DOM → PageSnapshot → VisualAST ──
+  const captureSnapshot = useCallback((iframe: HTMLIFrameElement, expandAll: boolean) => {
+    const doc = iframe.contentDocument;
+    if (!doc) return;
     try {
-      // Parse and clean HTML
-      const result = parseFullDocument(html);
-
-      // Build a simple snapshot (in-browser, mock for now)
-      // Future: full PageSnapshot via iframe capture
-      const mockSnapshot = buildMockSnapshot(result.bodyHTML, result.sourceHash);
-
-      // Compile Visual AST
-      const ast = compileVisualAST(mockSnapshot);
-
-      dispatch({
-        type: 'IMPORT_DONE',
-        htmlSource: html,
-        htmlCleaned: wrapFullHTML(result.headStyles, result.bodyHTML, result.title),
-        ast,
-        sourceName: source,
-      });
+      const snapshot = captureFullSnapshot(doc, 'desktop');
+      const nextAst = compileVisualAST(snapshot);
+      setAst(nextAst);
+      if (expandAll) {
+        setExpandedModules(new Set(nextAst.modules.map((m) => m.id)));
+      }
+      setRevision((r) => r + 1);
     } catch (err) {
-      console.error('Import failed:', err);
-      dispatch({ type: 'SET_GENERATING', generating: false });
+      console.error('[Peach] snapshot capture failed:', err);
     }
   }, []);
 
-  // ── Text Edit Handler ──────────────────────────────────────
+  // ── Command dispatch: push history → apply to iframe → re-capture ──
+  const handleCommand = useCallback(
+    (cmd: EditCommand) => {
+      const iframe = iframeRef.current;
+      const doc = iframe?.contentDocument;
+      if (!iframe || !doc) return;
 
-  const handleUpdateText = useCallback(
-    (nodeId: string, text: string) => {
-      if (!state.ast) return;
-
-      const node = state.ast.nodes[nodeId];
-      if (!node) return;
-
-      const patch: VisualPatch = {
-        type: 'set-text',
-        nodeId,
-        value: text,
-      };
-
-      const transaction: PatchTransaction = {
-        id: `tx-${Date.now()}`,
-        operations: [patch],
-        preconditions: [],
-        allowedImpactNodes: [nodeId, ...getAncestorIds(nodeId, state.ast)],
-        protectedNodes: [],
-        inverseOperations: [
-          {
-            type: 'set-text',
-            nodeId,
-            value: node.content?.text || '',
-          },
-        ],
-        validationProfile: 'content',
-        description: `Edit text of ${nodeId}`,
-        source: 'user',
-      };
-
-      // Apply to iframe
-      if (iframeEl?.contentDocument) {
-        const el = iframeEl.contentDocument.querySelector(`[data-vast-id="${nodeId}"]`);
-        if (el) el.textContent = text;
-      }
-
-      // Update VAST
-      const updatedNode = { ...node, content: { ...node.content, text } };
-      const updatedAst = {
-        ...state.ast,
-        nodes: { ...state.ast.nodes, [nodeId]: updatedNode },
-      };
-
-      dispatch({ type: 'APPLY_PATCH', transaction });
+      historyRef.current.push(cmd);
+      cmd.apply(doc);
+      setHistoryVersion((v) => v + 1);
+      captureSnapshot(iframe, false);
     },
-    [state.ast, iframeEl],
+    [captureSnapshot],
   );
 
-  // ── Delete Handler ─────────────────────────────────────────
-
-  const handleDeleteNode = useCallback(
-    (nodeId: string) => {
-      if (!state.ast) return;
-
-      const node = state.ast.nodes[nodeId];
-      if (!node) return;
-
-      // Apply to iframe
-      if (iframeEl?.contentDocument) {
-        const el = iframeEl.contentDocument.querySelector(`[data-vast-id="${nodeId}"]`);
-        if (el?.parentElement) {
-          el.parentElement.removeChild(el);
-        }
-      }
-
-      const transaction: PatchTransaction = {
-        id: `tx-${Date.now()}`,
-        operations: [{ type: 'delete-node', nodeId, compactPolicy: 'compact' }],
-        preconditions: [],
-        allowedImpactNodes: [nodeId, node.parentId || '', ...(node.parentId ? getAncestorIds(node.parentId, state.ast) : [])],
-        protectedNodes: [],
-        inverseOperations: [],
-        validationProfile: 'layout',
-        description: `Delete node ${nodeId}`,
-        source: 'user',
-      };
-
-      dispatch({ type: 'APPLY_PATCH', transaction });
-      dispatch({ type: 'SELECT_NODE', nodeId: null });
-    },
-    [state.ast, iframeEl],
-  );
-
-  // ── Undo / Redo ────────────────────────────────────────────
-
+  // ── Undo / Redo ─────────────────────────────────────────────
   const handleUndo = useCallback(() => {
-    if (iframeEl) {
-      const { log } = undoPatch(state.patchLog, iframeEl.contentDocument?.body || iframeEl);
-      // Force re-render by toggling
+    const iframe = iframeRef.current;
+    const doc = iframe?.contentDocument;
+    if (!iframe || !doc) return;
+
+    const cmd = historyRef.current.undo(doc);
+    if (cmd) {
+      setHistoryVersion((v) => v + 1);
+      captureSnapshot(iframe, false);
     }
-  }, [state.patchLog, iframeEl]);
+  }, [captureSnapshot]);
 
   const handleRedo = useCallback(() => {
-    if (iframeEl) {
-      redoPatch(state.patchLog, iframeEl.contentDocument?.body || iframeEl);
+    const iframe = iframeRef.current;
+    const doc = iframe?.contentDocument;
+    if (!iframe || !doc) return;
+
+    const cmd = historyRef.current.redo(doc);
+    if (cmd) {
+      setHistoryVersion((v) => v + 1);
+      captureSnapshot(iframe, false);
     }
-  }, [state.patchLog, iframeEl]);
+  }, [captureSnapshot]);
 
-  // ── Export ─────────────────────────────────────────────────
+  // ── Delete (VASTTree + keyboard) ────────────────────────────
+  const handleDeleteNode = useCallback(
+    (nodeId: string) => {
+      handleCommand(createDeleteNodeCommand(nodeId));
+      setSelectedNodeId(null);
+    },
+    [handleCommand],
+  );
 
+  // ── Import: parse + clean, defer AST capture to iframe-ready ──
+  const handleImport = useCallback(async (html: string, source: string) => {
+    setIsImporting(true);
+    try {
+      const result = parseFullDocument(html);
+      setHtmlCleaned(wrapFullHTML(result.headStyles, result.bodyHTML, result.title));
+      setSourceName(source);
+      setAst(null);
+      setSelectedNodeId(null);
+      setRevision(0);
+      historyRef.current.reset();
+      setHistoryVersion((v) => v + 1);
+      setIsImported(true);
+    } catch (err) {
+      console.error('[Peach] import failed:', err);
+    } finally {
+      setIsImporting(false);
+    }
+  }, []);
+
+  // ── iframe ready: store ref + first real capture ────────────
+  const handleIframeReady = useCallback(
+    (iframe: HTMLIFrameElement) => {
+      iframeRef.current = iframe;
+      captureSnapshot(iframe, true);
+    },
+    [captureSnapshot],
+  );
+
+  // ── Export: standalone HTML, editor artifacts stripped ──────
   const handleExport = useCallback(() => {
-    if (!iframeEl?.contentDocument) return;
-    const html = '<!DOCTYPE html>\n' + iframeEl.contentDocument.documentElement.outerHTML;
-    const blob = new Blob([html], { type: 'text/html' });
+    const doc = iframeRef.current?.contentDocument;
+    if (!doc?.documentElement) return;
+
+    const clone = doc.documentElement.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('[data-vast-id]').forEach((el) => el.removeAttribute('data-vast-id'));
+    clone.querySelectorAll('[data-peach-highlight]').forEach((el) => el.removeAttribute('data-peach-highlight'));
+
+    const html = '<!DOCTYPE html>\n' + clone.outerHTML;
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${state.sourceName || 'peach-export'}.html`;
+    a.download = `${sourceName || 'peach-export'}.html`;
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     URL.revokeObjectURL(url);
-  }, [iframeEl, state.sourceName]);
+  }, [sourceName]);
 
-  // ── Legacy AI Generation ───────────────────────────────────
-
+  // ── Legacy AI generation (kept, non-blocking) ───────────────
   const handleGenerate = useCallback(
     async (prompt: GenerationPrompt) => {
-      dispatch({ type: 'SET_GENERATING', generating: true });
+      setIsGenerating(true);
       try {
         const result = await generatePage(prompt);
-        // Convert old block document to HTML string for import
         const html = documentToHTML(result.document);
         await handleImport(html, `${prompt.topic}.html`);
       } catch (err) {
-        console.error('AI generation failed:', err);
+        console.error('[Peach] AI generation failed:', err);
       } finally {
-        dispatch({ type: 'SET_GENERATING', generating: false });
-        dispatch({ type: 'SHOW_GENERATION_MODAL', show: false });
+        setIsGenerating(false);
+        setShowGenerationModal(false);
       }
     },
     [handleImport],
   );
 
-  // ── Keyboard Shortcuts ─────────────────────────────────────
+  const handleToggleModule = useCallback((moduleId: string) => {
+    setExpandedModules((prev) => {
+      const next = new Set(prev);
+      if (next.has(moduleId)) next.delete(moduleId);
+      else next.add(moduleId);
+      return next;
+    });
+  }, []);
 
+  // ── Clear selection if the selected node no longer exists ──
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'z' && !e.shiftKey) {
+    if (selectedNodeId && ast && !ast.nodes[selectedNodeId]) {
+      setSelectedNodeId(null);
+    }
+  }, [ast, selectedNodeId]);
+
+  // ── Keyboard shortcuts ──────────────────────────────────────
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key === 'z' && e.shiftKey) {
+      } else if (mod && e.key.toLowerCase() === 'z' && e.shiftKey) {
         e.preventDefault();
         handleRedo();
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key === 'n') {
+      } else if (mod && e.key.toLowerCase() === 'n') {
         e.preventDefault();
-        dispatch({ type: 'SHOW_GENERATION_MODAL', show: true });
-      }
-      if (e.key === 'Escape') {
-        dispatch({ type: 'SELECT_NODE', nodeId: null });
-      }
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (state.selectedNodeId && document.activeElement === document.body) {
-          handleDeleteNode(state.selectedNodeId);
-        }
+        setShowGenerationModal(true);
+      } else if (e.key === 'Escape') {
+        setSelectedNodeId(null);
+      } else if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        selectedNodeId &&
+        document.activeElement === document.body
+      ) {
+        handleDeleteNode(selectedNodeId);
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleUndo, handleRedo, handleDeleteNode, state.selectedNodeId]);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo, handleDeleteNode, selectedNodeId]);
 
-  // ── Render ─────────────────────────────────────────────────
+  // ── Derived ─────────────────────────────────────────────────
+  const editorReady = isImported && ast !== null;
+  const selectedNode =
+    ast && selectedNodeId ? ast.nodes[selectedNodeId] ?? null : null;
+  const previewWidth = previewMode === 'mobile' ? 375 : null;
+  const canUndo = historyRef.current.canUndo();
+  const canRedo = historyRef.current.canRedo();
 
-  const selectedNode = state.ast && state.selectedNodeId
-    ? state.ast.nodes[state.selectedNodeId] || null
-    : null;
-
-  // Sidebar visibility
-  const showLeftSidebar = state.isImported;
-  const showRightSidebar = state.isImported && selectedNode;
-
+  // ── Render ──────────────────────────────────────────────────
   return (
     <div className="h-screen flex flex-col bg-gray-50">
       {/* Header */}
       <header className="bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between flex-shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 flex-shrink-0">
             <span className="text-xl">🍑</span>
             <span className="font-semibold text-lg text-gray-900">Peach</span>
           </div>
 
-          {state.isImported && (
+          {isImported && (
             <>
               <div className="h-5 w-px bg-gray-200" />
               <span className="text-sm text-gray-500 truncate max-w-[200px]">
-                {state.sourceName}
+                {sourceName}
               </span>
             </>
           )}
         </div>
 
         <div className="flex items-center gap-2">
-          {/* AI Generate */}
+          {/* AI Generate (legacy) */}
           <button
-            onClick={() => dispatch({ type: 'SHOW_GENERATION_MODAL', show: true })}
+            onClick={() => setShowGenerationModal(true)}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-blue-600 to-purple-600 text-white rounded-lg text-xs font-medium hover:opacity-90"
           >
             <Sparkles className="w-3.5 h-3.5" />
             AI 生成
           </button>
 
-          {state.isImported && (
+          {isImported && (
             <>
-              {/* Undo/Redo */}
+              {/* Preview toggle: desktop / mobile */}
+              <div className="flex items-center rounded-lg border border-gray-200 overflow-hidden">
+                <button
+                  onClick={() => setPreviewMode('desktop')}
+                  title="桌面端预览"
+                  className={`p-1.5 ${previewMode === 'desktop' ? 'bg-gray-900 text-white' : 'text-gray-500 hover:bg-gray-100'}`}
+                >
+                  <Monitor className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setPreviewMode('mobile')}
+                  title="移动端预览"
+                  className={`p-1.5 ${previewMode === 'mobile' ? 'bg-gray-900 text-white' : 'text-gray-500 hover:bg-gray-100'}`}
+                >
+                  <Smartphone className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Undo / Redo */}
               <button
                 onClick={handleUndo}
-                disabled={state.patchLog.undoStack.length === 0}
+                disabled={!canUndo}
                 className="p-1.5 rounded-lg hover:bg-gray-100 disabled:opacity-30"
                 title="撤销 (⌘Z)"
               >
@@ -392,7 +299,7 @@ export default function EditorPage() {
               </button>
               <button
                 onClick={handleRedo}
-                disabled={state.patchLog.redoStack.length === 0}
+                disabled={!canRedo}
                 className="p-1.5 rounded-lg hover:bg-gray-100 disabled:opacity-30"
                 title="重做 (⌘⇧Z)"
               >
@@ -416,74 +323,63 @@ export default function EditorPage() {
 
       {/* Main Content */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Left Sidebar — VAST Tree */}
-        {showLeftSidebar && (
+        {/* Left — page structure tree */}
+        {editorReady && (
           <div className="w-64 bg-white border-r border-gray-200 flex-shrink-0">
             <VASTTree
-              ast={state.ast}
-              selectedNodeId={state.selectedNodeId}
-              expandedModules={state.expandedModules}
-              onSelectNode={(id) => dispatch({ type: 'SELECT_NODE', nodeId: id })}
-              onToggleModule={(id) => dispatch({ type: 'TOGGLE_MODULE', moduleId: id })}
+              ast={ast}
+              selectedNodeId={selectedNodeId}
+              expandedModules={expandedModules}
+              onSelectNode={setSelectedNodeId}
+              onToggleModule={handleToggleModule}
               onDeleteNode={handleDeleteNode}
             />
           </div>
         )}
 
-        {/* Center — Canvas or Import */}
-        <div className="flex-1">
-          {state.isImported ? (
-            <Canvas
-              htmlContent={state.htmlCleaned}
-              snapshot={null}
-              selectedNodeId={state.selectedNodeId}
-              onNodeSelect={(id) => dispatch({ type: 'SELECT_NODE', nodeId: id })}
-              onSnapshotUpdate={() => {}}
-              onIframeReady={setIframeEl}
-            />
-          ) : (
-            <ImportPanel onImport={handleImport} isImporting={state.isImporting} />
+        {/* Center — canvas + bottom toolbar */}
+        <div className="flex-1 flex flex-col min-w-0">
+          <div className="flex-1 relative">
+            {isImported ? (
+              <Canvas
+                htmlContent={htmlCleaned}
+                selectedNodeId={selectedNodeId}
+                revision={revision}
+                previewWidth={previewWidth}
+                onNodeSelect={setSelectedNodeId}
+                onCommand={handleCommand}
+                onIframeReady={handleIframeReady}
+              />
+            ) : (
+              <ImportPanel onImport={handleImport} isImporting={isImporting} />
+            )}
+          </div>
+
+          {editorReady && (
+            <Toolbar selectedNodeId={selectedNodeId} onCommand={handleCommand} />
           )}
         </div>
 
-        {/* Right Sidebar — Property Panel */}
-        {showRightSidebar && (
+        {/* Right — property panel */}
+        {editorReady && (
           <div className="w-72 bg-white border-l border-gray-200 flex-shrink-0">
-            <PropertyPanel
-              node={selectedNode}
-              onUpdateText={handleUpdateText}
-              onDeleteNode={handleDeleteNode}
-              onUpdateStyle={(nodeId, prop, value) => {
-                // Style updates go through patch system
-                console.log('Style update:', nodeId, prop, value);
-              }}
-            />
+            <PropertyPanel node={selectedNode} onCommand={handleCommand} />
           </div>
         )}
       </div>
 
       {/* Generation Modal (legacy) */}
       <GenerationModal
-        isOpen={state.showGenerationModal}
-        onClose={() => dispatch({ type: 'SHOW_GENERATION_MODAL', show: false })}
+        isOpen={showGenerationModal}
+        onClose={() => setShowGenerationModal(false)}
         onGenerate={handleGenerate}
-        isGenerating={state.isGenerating}
+        isGenerating={isGenerating}
       />
     </div>
   );
 }
 
 // ── Helpers ──────────────────────────────────────────────────
-
-function getAncestorIds(nodeId: string, ast: VisualAST): string[] {
-  const ids: string[] = [];
-  let current = ast.nodes[nodeId];
-  while (current?.parentId) {
-    ids.push(current.parentId);
-    current = ast.nodes[current.parentId];
-  }
-  return ids;
-}
 
 function wrapFullHTML(headStyles: string, bodyHTML: string, title: string): string {
   return `<!DOCTYPE html>
@@ -498,20 +394,6 @@ function wrapFullHTML(headStyles: string, bodyHTML: string, title: string): stri
   ${bodyHTML}
 </body>
 </html>`;
-}
-
-function buildMockSnapshot(bodyHTML: string, sourceHash: string): PageSnapshot {
-  return {
-    id: `snap-${Date.now()}`,
-    timestamp: new Date(),
-    sourceHash,
-    domNodes: new Map(),
-    rootVastId: 'v0',
-    cssRules: [],
-    computedStyles: new Map(),
-    layouts: new Map(),
-    assets: [],
-  };
 }
 
 function documentToHTML(doc: import('@/lib/types').Document): string {

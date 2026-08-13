@@ -211,6 +211,16 @@ export function captureDOMSnapshot(root: Element): {
 }
 
 /**
+ * Resolve the correct window for an element, falling back to the global
+ * window. When capturing from an <iframe>'s contentDocument, the parent
+ * window is the wrong global — computed styles must be read from the
+ * element's own document's default view.
+ */
+function elementWindow(el: Element): Window {
+  return el.ownerDocument.defaultView ?? window;
+}
+
+/**
  * Capture computed styles for all elements with data-vast-id.
  */
 export function captureComputedStyles(
@@ -220,7 +230,7 @@ export function captureComputedStyles(
   const styles = new Map<string, ComputedStyleSnapshot>();
 
   for (const [vastId, el] of idMap) {
-    const cs = window.getComputedStyle(el);
+    const cs = elementWindow(el).getComputedStyle(el);
     const rect = el.getBoundingClientRect();
 
     styles.set(vastId, {
@@ -280,7 +290,7 @@ export function captureLayoutSnapshot(
   const layouts = new Map<string, LayoutSnapshot>();
 
   for (const [vastId, el] of idMap) {
-    const cs = window.getComputedStyle(el);
+    const cs = elementWindow(el).getComputedStyle(el);
     const bbox = el.getBoundingClientRect();
 
     // Determine formatting context
@@ -297,7 +307,7 @@ export function captureLayoutSnapshot(
     let containingBlockId: string | undefined;
     let parent = el.parentElement;
     while (parent) {
-      const parentCs = window.getComputedStyle(parent);
+      const parentCs = elementWindow(parent).getComputedStyle(parent);
       if (
         parentCs.position !== 'static' ||
         parentCs.display === 'flex' ||
@@ -352,4 +362,76 @@ export function hashSource(html: string): string {
     hash = hash & hash; // Convert to 32-bit integer
   }
   return Math.abs(hash).toString(36);
+}
+
+/**
+ * Capture a full page snapshot in a single entry point.
+ *
+ * Works on any document — including an <iframe>'s contentDocument — by
+ * reading computed styles and layout through each element's own window
+ * (see elementWindow), so coordinates remain relative to the iframe's
+ * local viewport.
+ *
+ * The importer (lib/importer/html-importer.ts) already injects `v0`, `v1`,
+ * … data-vast-id values into the HTML before it's written into the iframe,
+ * so this function reads those ids rather than clobbering them. It only
+ * injects a fresh id when an element is missing one, continuing the same
+ * `v<n>` numbering past the highest existing numeric id.
+ */
+export function captureFullSnapshot(
+  doc: Document,
+  viewport: ViewportSize = 'desktop',
+): PageSnapshot {
+  const root = doc.body ?? doc.documentElement;
+
+  // Pre-scan: find the highest existing numeric data-vast-id so any fresh
+  // injections continue the same v<n> numbering without re-numbering.
+  let counter = 0;
+  (function scanMax(el: Element): void {
+    const id = el.getAttribute('data-vast-id');
+    if (id) {
+      const match = /^v(\d+)$/.exec(id);
+      if (match) {
+        const n = parseInt(match[1], 10) + 1;
+        if (n > counter) counter = n;
+      }
+    }
+    for (const child of Array.from(el.children)) {
+      scanMax(child);
+    }
+  })(root);
+
+  // Build idMap by reading existing ids, injecting a fresh id only where missing.
+  const idMap = new Map<string, Element>();
+  (function walk(el: Element): void {
+    let id = el.getAttribute('data-vast-id');
+    if (!id) {
+      id = `v${counter++}`;
+      el.setAttribute('data-vast-id', id);
+    }
+    idMap.set(id, el);
+    for (const child of Array.from(el.children)) {
+      walk(child);
+    }
+  })(root);
+
+  const { nodes, rootId } = captureDOMSnapshot(root);
+  const computedStyles = captureComputedStyles(idMap, viewport);
+  const layouts = captureLayoutSnapshot(idMap, viewport);
+
+  const sourceHash = hashSource(
+    doc.documentElement?.outerHTML ?? doc.body?.outerHTML ?? '',
+  );
+
+  return {
+    id: `snap-${sourceHash}`,
+    timestamp: new Date(),
+    sourceHash,
+    domNodes: nodes,
+    rootVastId: rootId,
+    cssRules: [],
+    computedStyles,
+    layouts: new Map([[viewport, layouts]]),
+    assets: [],
+  };
 }
