@@ -58,6 +58,71 @@ function labelForElement(el: HTMLElement): string {
   return TAG_KIND_LABEL[el.tagName.toLowerCase()] || el.tagName.toLowerCase();
 }
 
+function waitForImage(image: HTMLImageElement): Promise<void> {
+  if (image.complete) return Promise.resolve();
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      image.removeEventListener('load', settle);
+      image.removeEventListener('error', settle);
+      resolve();
+    };
+
+    image.addEventListener('load', settle, { once: true });
+    image.addEventListener('error', settle, { once: true });
+    // A blocked third-party asset must not prevent the page from becoming
+    // editable. The browser will still paint it if it becomes available later.
+    window.setTimeout(settle, 2500);
+  });
+}
+
+function waitForStylesheet(link: HTMLLinkElement): Promise<void> {
+  if (link.sheet) return Promise.resolve();
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      link.removeEventListener('load', settle);
+      link.removeEventListener('error', settle);
+      resolve();
+    };
+
+    link.addEventListener('load', settle, { once: true });
+    link.addEventListener('error', settle, { once: true });
+    window.setTimeout(settle, 2500);
+  });
+}
+
+/**
+ * External pages often need more than two animation frames to settle: linked
+ * CSS, web fonts and images can all change the geometry that the VAST compiler
+ * reads. Wait for those resources (with a hard cap) before taking the first
+ * snapshot so the visual tree and the canvas describe the same layout.
+ */
+async function waitForStableRender(doc: Document): Promise<void> {
+  const win = doc.defaultView;
+  if (!win) return;
+
+  const images = Array.from(doc.images).map(waitForImage);
+  const stylesheets = Array.from(
+    doc.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]'),
+  ).map(waitForStylesheet);
+  const fonts = doc.fonts?.ready ?? Promise.resolve();
+
+  await Promise.race([
+    Promise.all([...images, ...stylesheets, fonts]),
+    new Promise<void>((resolve) => window.setTimeout(resolve, 3000)),
+  ]);
+
+  await new Promise<void>((resolve) => win.requestAnimationFrame(() => resolve()));
+  await new Promise<void>((resolve) => win.requestAnimationFrame(() => resolve()));
+}
+
 /**
  * Isolated iframe canvas for rendering imported HTML.
  *
@@ -219,6 +284,9 @@ export default function Canvas({
     const iframe = iframeRef.current;
     if (!iframe) return;
 
+    // The iframe is an imperative external system; reset its loading state
+    // before replacing the document it owns.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsReady(false);
     setSelection(EMPTY_SELECTION);
 
@@ -229,14 +297,21 @@ export default function Canvas({
     doc.write(htmlContent);
     doc.close();
 
-    // Wait for rendering, then wire interaction and report readiness.
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        setupIframeInteraction(iframe);
-        setIsReady(true);
-        onIframeReadyRef.current(iframe);
-      });
+    let cancelled = false;
+
+    // Wait for rendering, external resources and layout stability, then wire
+    // interaction and report readiness. This is deliberately tied to this
+    // document instance so a fast second import cannot publish a stale AST.
+    void waitForStableRender(doc).then(() => {
+      if (cancelled) return;
+      setupIframeInteraction(iframe);
+      setIsReady(true);
+      onIframeReadyRef.current(iframe);
     });
+
+    return () => {
+      cancelled = true;
+    };
   }, [htmlContent, setupIframeInteraction]);
 
   // Measure the selected element's live box in PARENT coordinates. The element's
@@ -288,7 +363,8 @@ export default function Canvas({
 
   // Re-measure whenever selection, revision, or iframe readiness changes.
   useLayoutEffect(() => {
-    measure();
+    const frame = window.requestAnimationFrame(() => measure());
+    return () => window.cancelAnimationFrame(frame);
   }, [measure, revision, isReady]);
 
   const measureRef = useRef(measure);

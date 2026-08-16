@@ -6,12 +6,20 @@ import { Upload, Code, Link, FileText } from 'lucide-react';
 
 interface ImportPanelProps {
   onImport: (html: string, source: string) => void;
+  onImportURL: (url: string) => void;
   isImporting: boolean;
+  error?: string | null;
 }
 
-export default function ImportPanel({ onImport, isImporting }: ImportPanelProps) {
-  const [activeTab, setActiveTab] = useState<'paste' | 'upload'>('paste');
+export default function ImportPanel({
+  onImport,
+  onImportURL,
+  isImporting,
+  error,
+}: ImportPanelProps) {
+  const [activeTab, setActiveTab] = useState<'paste' | 'upload' | 'url'>('paste');
   const [pastedHTML, setPastedHTML] = useState('');
+  const [sourceURL, setSourceURL] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handlePasteImport = useCallback(() => {
@@ -35,6 +43,12 @@ export default function ImportPanel({ onImport, isImporting }: ImportPanelProps)
     },
     [onImport],
   );
+
+  const handleURLImport = useCallback(() => {
+    const url = sourceURL.trim();
+    if (!url || isImporting) return;
+    onImportURL(url);
+  }, [isImporting, onImportURL, sourceURL]);
 
   return (
     <div className="h-full flex items-center justify-center bg-gray-50">
@@ -76,6 +90,17 @@ export default function ImportPanel({ onImport, isImporting }: ImportPanelProps)
             >
               <Upload className="w-4 h-4" />
               上传文件
+            </button>
+            <button
+              onClick={() => setActiveTab('url')}
+              className={`flex-1 flex items-center justify-center gap-2 py-4 text-sm font-medium transition-colors ${
+                activeTab === 'url'
+                  ? 'text-blue-600 border-b-2 border-blue-600 bg-blue-50/50'
+                  : 'text-gray-500 hover:text-gray-700'
+              }`}
+            >
+              <Link className="w-4 h-4" />
+              网页链接
             </button>
           </div>
 
@@ -140,7 +165,59 @@ export default function ImportPanel({ onImport, isImporting }: ImportPanelProps)
               </div>
             </div>
           )}
+
+          {/* URL Tab */}
+          {activeTab === 'url' && (
+            <div className="p-6 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  网页地址
+                </label>
+                <input
+                  type="url"
+                  value={sourceURL}
+                  onChange={(e) => setSourceURL(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleURLImport();
+                  }}
+                  placeholder="https://example.com/page"
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                  disabled={isImporting}
+                />
+                <p className="text-xs text-gray-400 mt-2">
+                  Peach 会抓取当前静态页面，冻结脚本，并保留外链样式、图片和字体的相对路径。
+                </p>
+              </div>
+              <button
+                onClick={handleURLImport}
+                disabled={!sourceURL.trim() || isImporting}
+                className="w-full py-3 bg-gradient-to-r from-blue-600 to-purple-600 text-white rounded-lg font-medium hover:opacity-90 transition-opacity disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isImporting ? (
+                  <>
+                    <motion.div
+                      animate={{ rotate: 360 }}
+                      transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}
+                      className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full"
+                    />
+                    抓取并渲染中...
+                  </>
+                ) : (
+                  <>
+                    <Link className="w-5 h-5" />
+                    导入网页并开始编辑
+                  </>
+                )}
+              </button>
+            </div>
+          )}
         </div>
+
+        {error && (
+          <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            {error}
+          </div>
+        )}
 
         {/* Features */}
         <div className="grid grid-cols-3 gap-4 mt-6">

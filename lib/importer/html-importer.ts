@@ -20,7 +20,6 @@ import type { DefaultTreeAdapterMap } from 'parse5';
 
 type Document = DefaultTreeAdapterMap['document'];
 type Element = DefaultTreeAdapterMap['element'];
-type TextNode = DefaultTreeAdapterMap['textNode'];
 type ChildNode = DefaultTreeAdapterMap['childNode'];
 
 // ── Import Result ────────────────────────────────────────────
@@ -47,6 +46,15 @@ export interface ParsedDocument {
   scriptsStripped: number;
 }
 
+export interface ParseFullDocumentOptions {
+  /**
+   * The URL the document was fetched from. When the source has no explicit
+   * <base>, a synthetic one is inserted so relative CSS, image and font URLs
+   * continue to work inside the preview iframe and in the exported HTML.
+   */
+  baseUrl?: string;
+}
+
 // ── HTML Cleaning ────────────────────────────────────────────
 
 /**
@@ -70,7 +78,10 @@ const KEEP_HEAD_TAGS = new Set(['style', 'link', 'base']);
  * Parse a full HTML document and return the pieces needed to rebuild a clean
  * document: preserved head children, the outer-serialized body, and diagnostics.
  */
-export function parseFullDocument(rawHTML: string): ParsedDocument {
+export function parseFullDocument(
+  rawHTML: string,
+  options: ParseFullDocumentOptions = {},
+): ParsedDocument {
   const warnings: string[] = [];
   const sourceHash = hashString(rawHTML);
 
@@ -107,7 +118,15 @@ export function parseFullDocument(rawHTML: string): ParsedDocument {
         const name = attr(child, 'name')?.toLowerCase() ?? '';
         const httpEquiv = attr(child, 'http-equiv')?.toLowerCase() ?? '';
         // charset / viewport / refresh are re-supplied by wrapFullHTML.
-        if (name === 'viewport' || name === 'charset' || httpEquiv === 'refresh') continue;
+        // A source page's CSP is tied to its original response and can blank
+        // external CSS/assets when the frozen copy runs in the editor iframe.
+        if (
+          name === 'viewport' ||
+          name === 'charset' ||
+          httpEquiv === 'refresh' ||
+          httpEquiv === 'content-security-policy' ||
+          httpEquiv === 'content-security-policy-report-only'
+        ) continue;
         headHTML += parse5.serializeOuter(child);
         continue;
       }
@@ -115,7 +134,12 @@ export function parseFullDocument(rawHTML: string): ParsedDocument {
         // A <base href> makes the page's relative URLs resolvable in the iframe.
         const href = attr(child, 'href');
         if (href && href.trim()) {
-          headHTML += parse5.serializeOuter(child);
+          const resolvedHref = options.baseUrl
+            ? resolveURL(href.trim(), options.baseUrl)
+            : null;
+          headHTML += resolvedHref
+            ? `<base href="${escapeAttribute(resolvedHref)}">`
+            : parse5.serializeOuter(child);
           hasBaseTag = true;
         }
         continue;
@@ -125,6 +149,17 @@ export function parseFullDocument(rawHTML: string): ParsedDocument {
         continue;
       }
       // Unknown head elements — drop.
+    }
+  }
+
+  // A fetched URL is the missing piece of context for relative assets. Keep
+  // the document's own <base> when it has one; otherwise make the fetch URL
+  // explicit before any stylesheet or preload is evaluated by the iframe.
+  if (!hasBaseTag && options.baseUrl) {
+    const normalizedBase = normalizeBaseUrl(options.baseUrl);
+    if (normalizedBase) {
+      headHTML = `<base href="${escapeAttribute(normalizedBase)}">` + headHTML;
+      hasBaseTag = true;
     }
   }
 
@@ -187,6 +222,36 @@ function isElement(node: ChildNode): node is Element {
 function attr(el: Element, name: string): string | undefined {
   const found = (el.attrs || []).find((a) => a.name === name);
   return found?.value;
+}
+
+function normalizeBaseUrl(value: string): string | null {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    url.hash = '';
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+function resolveURL(value: string, baseUrl: string): string | null {
+  try {
+    const resolved = new URL(value, baseUrl);
+    if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return null;
+    resolved.hash = '';
+    return resolved.toString();
+  } catch {
+    return null;
+  }
+}
+
+function escapeAttribute(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 function findChild(parent: Element | Document, tagName: string): Element | null {

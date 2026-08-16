@@ -33,6 +33,8 @@ export default function EditorPage() {
   const [sourceName, setSourceName] = useState('');
   const [isImported, setIsImported] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importWarnings, setImportWarnings] = useState<string[]>([]);
 
   // ── Editor state ────────────────────────────────────────────
   const [ast, setAst] = useState<VisualAST | null>(null);
@@ -48,9 +50,6 @@ export default function EditorPage() {
   // ── Mutable refs (live iframe + command history) ────────────
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const historyRef = useRef(createEditHistory());
-  // Bumped after each push/undo/redo so the undo/redo buttons re-read their
-  // disabled state (the history object itself is mutated in place).
-  const [historyVersion, setHistoryVersion] = useState(0);
 
   // ── Snapshot capture: iframe DOM → PageSnapshot → VisualAST ──
   const captureSnapshot = useCallback((iframe: HTMLIFrameElement, expandAll: boolean) => {
@@ -78,7 +77,6 @@ export default function EditorPage() {
 
       historyRef.current.push(cmd);
       cmd.apply(doc);
-      setHistoryVersion((v) => v + 1);
       captureSnapshot(iframe, false);
     },
     [captureSnapshot],
@@ -92,7 +90,6 @@ export default function EditorPage() {
 
     const cmd = historyRef.current.undo(doc);
     if (cmd) {
-      setHistoryVersion((v) => v + 1);
       captureSnapshot(iframe, false);
     }
   }, [captureSnapshot]);
@@ -104,7 +101,6 @@ export default function EditorPage() {
 
     const cmd = historyRef.current.redo(doc);
     if (cmd) {
-      setHistoryVersion((v) => v + 1);
       captureSnapshot(iframe, false);
     }
   }, [captureSnapshot]);
@@ -119,24 +115,70 @@ export default function EditorPage() {
   );
 
   // ── Import: parse + clean, defer AST capture to iframe-ready ──
-  const handleImport = useCallback(async (html: string, source: string) => {
+  const handleImport = useCallback(async (
+    html: string,
+    source: string,
+    baseUrl?: string,
+  ) => {
     setIsImporting(true);
+    setImportError(null);
+    setImportWarnings([]);
     try {
-      const result = parseFullDocument(html);
+      const result = parseFullDocument(html, { baseUrl });
+      if (!result.bodyHTML.trim()) {
+        throw new Error('没有找到可渲染的 HTML 内容');
+      }
       setHtmlCleaned(wrapFullHTML(result.headHTML, result.bodyHTML, result.title));
       setSourceName(source);
+      setImportWarnings(result.warnings);
       setAst(null);
       setSelectedNodeId(null);
       setRevision(0);
       historyRef.current.reset();
-      setHistoryVersion((v) => v + 1);
       setIsImported(true);
     } catch (err) {
       console.error('[Peach] import failed:', err);
+      setImportError(err instanceof Error ? err.message : 'HTML 导入失败');
     } finally {
       setIsImporting(false);
     }
   }, []);
+
+  const handleImportURL = useCallback(async (url: string) => {
+    setIsImporting(true);
+    setImportError(null);
+    setImportWarnings([]);
+    try {
+      const response = await fetch('/api/import/url', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url }),
+      });
+      const payload = (await response.json()) as {
+        html?: string;
+        sourceUrl?: string;
+        error?: string;
+      };
+      if (!response.ok || !payload.html) {
+        throw new Error(payload.error || '网页抓取失败');
+      }
+
+      const sourceUrl = payload.sourceUrl || url;
+      let sourceName = url;
+      try {
+        const parsedURL = new URL(sourceUrl);
+        sourceName = parsedURL.hostname + (parsedURL.pathname === '/' ? '' : parsedURL.pathname);
+      } catch {
+        // Keep the user-entered URL as a visible source label if it is unusual.
+      }
+      await handleImport(payload.html, sourceName, sourceUrl);
+    } catch (err) {
+      console.error('[Peach] URL import failed:', err);
+      setImportError(err instanceof Error ? err.message : '网页抓取失败');
+    } finally {
+      setIsImporting(false);
+    }
+  }, [handleImport]);
 
   // ── iframe ready: store ref + first real capture ────────────
   const handleIframeReady = useCallback(
@@ -161,7 +203,10 @@ export default function EditorPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${sourceName || 'peach-export'}.html`;
+    const filename = (sourceName || 'peach-export')
+      .replace(/[^a-z0-9._-]+/gi, '-')
+      .replace(/^-+|-+$/g, '') || 'peach-export';
+    a.download = `${filename.replace(/\.html?$/i, '')}.html`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -265,7 +310,7 @@ export default function EditorPage() {
             className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-blue-600 to-purple-600 text-white rounded-lg text-xs font-medium hover:opacity-90"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            AI 生成
+            生成 HTML
           </button>
 
           {isImported && (
@@ -340,6 +385,16 @@ export default function EditorPage() {
         {/* Center — canvas + bottom toolbar */}
         <div className="flex-1 flex flex-col min-w-0">
           <div className="flex-1 relative">
+            {isImported && importError && (
+              <div className="absolute left-3 right-3 top-3 z-20 rounded-lg border border-red-200 bg-red-50/95 px-3 py-2 text-xs text-red-700 shadow-sm">
+                {importError}
+              </div>
+            )}
+            {isImported && importWarnings.length > 0 && (
+              <div className={`absolute left-3 right-3 z-20 rounded-lg border border-amber-200 bg-amber-50/95 px-3 py-2 text-xs text-amber-800 shadow-sm ${importError ? 'top-12' : 'top-3'}`}>
+                {importWarnings.join(' ')}
+              </div>
+            )}
             {isImported ? (
               <Canvas
                 htmlContent={htmlCleaned}
@@ -351,7 +406,12 @@ export default function EditorPage() {
                 onIframeReady={handleIframeReady}
               />
             ) : (
-              <ImportPanel onImport={handleImport} isImporting={isImporting} />
+              <ImportPanel
+                onImport={handleImport}
+                onImportURL={handleImportURL}
+                isImporting={isImporting}
+                error={importError}
+              />
             )}
           </div>
 
@@ -382,16 +442,26 @@ export default function EditorPage() {
 // ── Helpers ──────────────────────────────────────────────────
 
 function wrapFullHTML(headHTML: string, bodyHTML: string, title: string): string {
+  const safeTitle = escapeHTML(title || 'Peach 页面');
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${title || 'Peach 页面'}</title>
+  <title>${safeTitle}</title>
   ${headHTML}
 </head>
 ${bodyHTML}
 </html>`;
+}
+
+function escapeHTML(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function documentToHTML(doc: import('@/lib/types').Document): string {

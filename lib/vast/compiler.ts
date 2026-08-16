@@ -456,11 +456,11 @@ export function compileVisualAST(
   const modules = groupModules(snapshot, nodes);
 
   // Assign module IDs to nodes
-  for (const module of modules) {
-    for (const nodeId of module.childNodeIds) {
+  for (const visualModule of modules) {
+    for (const nodeId of visualModule.childNodeIds) {
       const node = nodes.get(nodeId);
       if (node) {
-        node.moduleId = module.id;
+        node.moduleId = visualModule.id;
       }
     }
   }
