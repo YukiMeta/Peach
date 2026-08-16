@@ -123,7 +123,7 @@ export default function EditorPage() {
     setIsImporting(true);
     try {
       const result = parseFullDocument(html);
-      setHtmlCleaned(wrapFullHTML(result.headStyles, result.bodyHTML, result.title));
+      setHtmlCleaned(wrapFullHTML(result.headHTML, result.bodyHTML, result.title));
       setSourceName(source);
       setAst(null);
       setSelectedNodeId(null);
@@ -381,18 +381,16 @@ export default function EditorPage() {
 
 // ── Helpers ──────────────────────────────────────────────────
 
-function wrapFullHTML(headStyles: string, bodyHTML: string, title: string): string {
+function wrapFullHTML(headHTML: string, bodyHTML: string, title: string): string {
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${title || 'Peach 页面'}</title>
-  ${headStyles}
+  ${headHTML}
 </head>
-<body>
-  ${bodyHTML}
-</body>
+${bodyHTML}
 </html>`;
 }
 
