@@ -9,7 +9,9 @@
 
 import type { PatchTransaction, PatchValidationError } from '../vast/patch';
 import type { PageSnapshot, LayoutSnapshot } from '../snapshot/dom-snapshot';
-import type { VisualAST, Rect } from '../vast/types';
+import type { Rect } from '../vast/types';
+import { decodePng, diffImages, PixelDiffError } from './pixel-diff';
+import type { Inflate } from './pixel-diff';
 
 // ── Structural Validator ─────────────────────────────────────
 
@@ -173,26 +175,103 @@ export function validateLayout(
   return { valid: errors.length === 0, errors };
 }
 
-// ── Pixel Validator (simplified) ─────────────────────────────
+// ── Pixel Validator ──────────────────────────────────────────
 
 export interface PixelCheckResult {
   valid: boolean;
   errors: PatchValidationError[];
+  /** Diff statistics for diagnostics (undefined when no screenshots ran). */
+  stats?: {
+    checkedPixels: number;
+    changedPixels: number;
+    changedRatio: number;
+  };
+}
+
+export interface ValidatePixelsOptions {
+  /**
+   * Regions (viewport-relative rects) that must stay unchanged — typically
+   * the protected nodes' bounding boxes. Omitted = compare the whole image.
+   */
+  protectedRegions?: Rect[];
+  /** Max per-channel delta before a pixel counts as changed (default 16). */
+  maxChannelDelta?: number;
+  /** Changed / checked ratio ceiling (default 0.01 = 1%). */
+  thresholdRatio?: number;
+  /** Environment inflate for PNG decode (node:zlib or DecompressionStream). */
+  inflate?: Inflate;
 }
 
 /**
- * Simplified pixel diff — checks that protected regions haven't changed.
- * Full pixel-level comparison requires screenshots (deferred to Phase 2).
+ * Real pixel validation: decode both PNG screenshots and diff them
+ * region-aware. Without screenshots this reports valid (no pixel evidence
+ * was requested); with unreadable screenshots it fails closed — a broken
+ * capture must never pass validation silently.
  */
 export function validatePixels(
-  _preScreenshot: ArrayBuffer | undefined,
-  _postScreenshot: ArrayBuffer | undefined,
-  _transaction: PatchTransaction,
+  preScreenshot: ArrayBuffer | undefined,
+  postScreenshot: ArrayBuffer | undefined,
+  transaction: PatchTransaction,
+  options: ValidatePixelsOptions = {},
 ): PixelCheckResult {
-  // Phase 1: Skip pixel diff on every operation
-  // Full pixel validation requires Headless Chrome screenshots
-  // and will be implemented in Phase 2 with the capture service
-  return { valid: true, errors: [] };
+  const errors: PatchValidationError[] = [];
+
+  if (!preScreenshot || !postScreenshot) {
+    return {
+      valid: true,
+      errors,
+      // No screenshots supplied — caller decided pixel evidence is
+      // unavailable for this operation (e.g. headless capture off).
+    };
+  }
+
+  const nodeId =
+    (transaction.operations[0] && 'nodeId' in transaction.operations[0]
+      ? (transaction.operations[0] as { nodeId: string }).nodeId
+      : undefined) ?? 'page';
+
+  try {
+    const inflate = options.inflate ?? nodeInflate();
+    const pre = decodePng(new Uint8Array(preScreenshot), inflate);
+    const post = decodePng(new Uint8Array(postScreenshot), inflate);
+    const diff = diffImages(pre, post, {
+      regions: options.protectedRegions,
+      maxChannelDelta: options.maxChannelDelta,
+      thresholdRatio: options.thresholdRatio,
+    });
+
+    if (!diff.valid) {
+      errors.push({
+        type: 'pixel',
+        nodeId,
+        message: diff.sizeMismatch
+          ? '前后截图尺寸不一致'
+          : `像素差异超限：${(diff.changedRatio * 100).toFixed(2)}% 的像素发生变化`,
+        expectedValue: `≤ ${((options.thresholdRatio ?? 0.01) * 100).toFixed(2)}%`,
+        actualValue: `${(diff.changedRatio * 100).toFixed(2)}%`,
+      });
+    }
+
+    return {
+      valid: diff.valid,
+      errors,
+      stats: {
+        checkedPixels: diff.checkedPixels,
+        changedPixels: diff.changedPixels,
+        changedRatio: diff.changedRatio,
+      },
+    };
+  } catch (error) {
+    // Unreadable screenshots must not pass validation silently.
+    errors.push({
+      type: 'pixel',
+      nodeId,
+      message: error instanceof PixelDiffError ? error.message : '截图解码失败',
+      expectedValue: '可解码的截图',
+      actualValue: '解码错误',
+    });
+    return { valid: false, errors };
+  }
 }
 
 // ── Combined Validation ──────────────────────────────────────
@@ -213,10 +292,11 @@ export function runFullValidation(
   postLayouts: Map<string, LayoutSnapshot>,
   preScreenshot?: ArrayBuffer,
   postScreenshot?: ArrayBuffer,
+  pixelOptions?: ValidatePixelsOptions,
 ): FullValidationResult {
   const structure = validateStructure(transaction, preSnapshot, postSnapshot);
   const layout = validateLayout(preLayouts, postLayouts, transaction);
-  const pixel = validatePixels(preScreenshot, postScreenshot, transaction);
+  const pixel = validatePixels(preScreenshot, postScreenshot, transaction, pixelOptions);
 
   return {
     valid: structure.valid && layout.valid && pixel.valid,
@@ -318,4 +398,19 @@ function rectsOverlap(a: Rect, b: Rect): boolean {
     a.y + a.height < b.y ||
     b.y + b.height < a.y
   );
+}
+
+/**
+ * Node-side zlib inflate. The validator is isomorphic; Node callers get a
+ * synchronous inflate out of the box, browser callers pass an explicit one
+ * (DecompressionStream is async and must be wired by the caller).
+ */
+function nodeInflate(): Inflate {
+  return (deflated: Uint8Array): Uint8Array => {
+    // `node:` prefix keeps bundlers from trying to polyfill this import
+    // in browser bundles.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const zlib = require('node:zlib') as { inflateSync(b: Uint8Array): Uint8Array };
+    return zlib.inflateSync(deflated);
+  };
 }

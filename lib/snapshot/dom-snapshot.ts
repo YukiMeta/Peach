@@ -96,7 +96,7 @@ export interface LayoutSnapshot {
 
 export interface AssetManifestEntry {
   id: string;
-  type: 'image' | 'font' | 'svg' | 'css' | 'js';
+  type: 'image' | 'font' | 'svg' | 'css' | 'js' | 'other';
   url: string;
   localPath?: string;
   size: number; // bytes
@@ -377,11 +377,48 @@ export function hashSource(html: string): string {
  * so this function reads those ids rather than clobbering them. It only
  * injects a fresh id when an element is missing one, continuing the same
  * `v<n>` numbering past the highest existing numeric id.
+ *
+ * Also records the CSSOM (`cssRules`) and the asset manifest (`assets`) so
+ * the snapshot is a complete description of what the page depends on.
  */
 export function captureFullSnapshot(
   doc: Document,
   viewport: ViewportSize = 'desktop',
 ): PageSnapshot {
+  const { idMap, rootId, nodes } = buildIdMap(doc);
+  const computedStyles = captureComputedStyles(idMap, viewport);
+  const layouts = captureLayoutSnapshot(idMap, viewport);
+  const cssRules = captureCSSRules(doc);
+  const assets = captureAssetManifest(doc);
+
+  const sourceHash = hashSource(
+    doc.documentElement?.outerHTML ?? doc.body?.outerHTML ?? '',
+  );
+
+  return {
+    id: `snap-${sourceHash}`,
+    timestamp: new Date(),
+    sourceHash,
+    domNodes: nodes,
+    rootVastId: rootId,
+    cssRules,
+    computedStyles,
+    layouts: new Map([[viewport, layouts]]),
+    assets,
+  };
+}
+
+/**
+ * Build the stable id map for a document (existing `v<n>` ids are reused,
+ * missing ones injected continuing the same numbering). Shared by
+ * captureFullSnapshot and captureAllViewports.
+ */
+export function buildIdMap(doc: Document): {
+  idMap: Map<string, Element>;
+  root: Element;
+  rootId: string;
+  nodes: Map<string, DOMNodeSnapshot>;
+} {
   const root = doc.body ?? doc.documentElement;
 
   // Pre-scan: find the highest existing numeric data-vast-id so any fresh
@@ -416,22 +453,208 @@ export function captureFullSnapshot(
   })(root);
 
   const { nodes, rootId } = captureDOMSnapshot(root);
-  const computedStyles = captureComputedStyles(idMap, viewport);
-  const layouts = captureLayoutSnapshot(idMap, viewport);
+  return { idMap, root, rootId, nodes };
+}
 
-  const sourceHash = hashSource(
-    doc.documentElement?.outerHTML ?? doc.body?.outerHTML ?? '',
-  );
+/**
+ * Wait for a document's layout to settle: two animation frames plus pending
+ * fonts. External images/stylesheets are handled by the caller
+ * (waitForStableRender in Canvas) before the first snapshot.
+ */
+export async function settleLayout(doc: Document): Promise<void> {
+  const win = doc.defaultView;
+  if (!win) return;
+  await new Promise<void>((resolve) => win.requestAnimationFrame(() => resolve()));
+  await new Promise<void>((resolve) => win.requestAnimationFrame(() => resolve()));
+  await Promise.race([
+    doc.fonts?.ready ?? Promise.resolve(),
+    new Promise<void>((resolve) => setTimeout(resolve, 800)),
+  ]);
+}
 
-  return {
-    id: `snap-${sourceHash}`,
-    timestamp: new Date(),
-    sourceHash,
-    domNodes: nodes,
-    rootVastId: rootId,
-    cssRules: [],
-    computedStyles,
-    layouts: new Map([[viewport, layouts]]),
-    assets: [],
+/**
+ * Capture desktop + tablet + mobile layouts by genuinely resizing the
+ * iframe element between captures — the browser reflows at each width (the
+ * page's own media queries respond to the viewport), so every viewport's
+ * geometry is real measured layout, never a transform or estimate.
+ *
+ * Computed styles and CSSOM are captured once (desktop); the original
+ * iframe width is restored before returning.
+ */
+export async function captureAllViewports(
+  iframe: HTMLIFrameElement,
+): Promise<PageSnapshot | null> {
+  const doc = iframe.contentDocument;
+  if (!doc) return null;
+
+  const { idMap, rootId, nodes } = buildIdMap(doc);
+  const originalWidth = iframe.style.width;
+
+  const layouts = new Map<ViewportSize, Map<string, LayoutSnapshot>>();
+  const setWidth = async (width: number) => {
+    iframe.style.width = `${width}px`;
+    await settleLayout(doc);
   };
+
+  try {
+    // Desktop first (computed styles + CSS rules + assets captured here).
+    await setWidth(DEFAULT_VIEWPORTS.desktop.width);
+    const computedStyles = captureComputedStyles(idMap, 'desktop');
+    const cssRules = captureCSSRules(doc);
+    const assets = captureAssetManifest(doc);
+    layouts.set('desktop', captureLayoutSnapshot(idMap, 'desktop'));
+
+    await setWidth(DEFAULT_VIEWPORTS.tablet.width);
+    layouts.set('tablet', captureLayoutSnapshot(idMap, 'tablet'));
+
+    await setWidth(DEFAULT_VIEWPORTS.mobile.width);
+    layouts.set('mobile', captureLayoutSnapshot(idMap, 'mobile'));
+
+    const sourceHash = hashSource(
+      doc.documentElement?.outerHTML ?? doc.body?.outerHTML ?? '',
+    );
+
+    return {
+      id: `snap-${sourceHash}`,
+      timestamp: new Date(),
+      sourceHash,
+      domNodes: nodes,
+      rootVastId: rootId,
+      cssRules,
+      computedStyles,
+      layouts,
+      assets,
+    };
+  } finally {
+    iframe.style.width = originalWidth;
+    await settleLayout(doc);
+  }
+}
+
+// ── CSSOM capture ─────────────────────────────────────────────
+
+/**
+ * Best-effort CSS rule capture from the live CSSOM. Same-origin sheets are
+ * read directly; cross-origin sheets (e.g. Google Fonts) are unreachable
+ * from script and are skipped with a note. Nested rules (@media, @supports)
+ * are flattened with their enclosing condition recorded.
+ */
+export function captureCSSRules(doc: Document): CSSRuleSnapshot[] {
+  const rules: CSSRuleSnapshot[] = [];
+  let counter = 0;
+
+  for (const sheet of Array.from(doc.styleSheets)) {
+    let sheetRules: CSSRuleList;
+    try {
+      sheetRules = sheet.cssRules;
+    } catch {
+      continue; // Cross-origin stylesheet — cannot be read from script.
+    }
+    const sourceFile = sheet.href || undefined;
+
+    const visit = (ruleList: CSSRuleList, mediaQuery?: string) => {
+      for (const rule of Array.from(ruleList)) {
+        if (rule.type === CSSRule.MEDIA_RULE || rule.type === CSSRule.SUPPORTS_RULE) {
+          const condition = (rule as CSSMediaRule).conditionText;
+          visit((rule as CSSMediaRule).cssRules, mediaQuery ? `${mediaQuery} and ${condition}` : condition);
+          continue;
+        }
+        if (rule.type !== CSSRule.STYLE_RULE) continue;
+        const styleRule = rule as CSSStyleRule;
+        const properties: Record<string, string> = {};
+        for (const prop of Array.from(styleRule.style)) {
+          const value = styleRule.style.getPropertyValue(prop);
+          if (value) properties[prop] = value;
+        }
+        rules.push({
+          id: `css-${counter++}`,
+          selector: styleRule.selectorText,
+          properties,
+          sourceFile,
+          specificity: cssSpecificity(styleRule.selectorText),
+          mediaQuery,
+        });
+      }
+    };
+
+    visit(sheetRules);
+  }
+
+  return rules;
+}
+
+/** Simple CSS specificity (a, b, c) computed from the selector text. */
+export function cssSpecificity(selector: string): number {
+  let ids = 0;
+  let classes = 0;
+  let elements = 0;
+  const clean = selector.replace(/::?[a-z-]+/g, '');
+  for (const part of clean.split(/[\s>+~,]+/)) {
+    if (!part) continue;
+    if (part.startsWith('#')) {
+      ids += part.split('#').length - 1;
+      continue;
+    }
+    for (const piece of part.split('#')) {
+      if (!piece) continue;
+      for (const sub of piece.split('.')) {
+        if (!sub) continue;
+        if (/^[a-z][a-z0-9-]*$/i.test(sub)) elements++;
+        else classes++;
+      }
+    }
+  }
+  return ids * 10000 + classes * 100 + elements;
+}
+
+// ── Asset manifest capture ────────────────────────────────────
+
+const ASSET_URL_ATTRS: [string, AssetManifestEntry['type']][] = [
+  ['src', 'image'],
+  ['href', 'css'],
+  ['poster', 'image'],
+];
+
+/** Best-effort manifest of the external resources the page references. */
+export function captureAssetManifest(doc: Document): AssetManifestEntry[] {
+  const entries: AssetManifestEntry[] = [];
+  let counter = 0;
+
+  const push = (url: string, type: AssetManifestEntry['type']) => {
+    const trimmed = url.trim();
+    if (!trimmed || trimmed.startsWith('#') || /^data:/i.test(trimmed)) return;
+    entries.push({
+      id: `asset-${counter++}`,
+      type,
+      url: trimmed,
+      size: 0, // Not fetched at snapshot time; the exporter re-reads these.
+      hash: hashSource(trimmed),
+    });
+  };
+
+  doc.querySelectorAll('link, img, video, source, audio, iframe, embed').forEach((el) => {
+    const tag = el.tagName.toLowerCase();
+    for (const [attrName, defaultType] of ASSET_URL_ATTRS) {
+      const value = el.getAttribute(attrName);
+      if (!value) continue;
+      let type = defaultType;
+      if (tag === 'video' || tag === 'audio') type = 'other';
+      if (tag === 'iframe' || tag === 'embed') type = 'other';
+      push(value, type);
+    }
+    const srcset = el.getAttribute('srcset');
+    if (srcset) {
+      for (const part of srcset.split(',')) {
+        const candidate = part.trim().split(/\s+/)[0];
+        if (candidate) push(candidate, 'image');
+      }
+    }
+  });
+
+  // Fonts the browser actually loaded.
+  for (const face of Array.from(doc.fonts || [])) {
+    push(face.family, 'font');
+  }
+
+  return entries;
 }

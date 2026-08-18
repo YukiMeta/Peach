@@ -45,6 +45,15 @@ Peach 是 Luckie 推出的、面向 **已有 HTML** 的 AI 原生可视化编辑
 
 网页 URL 会在服务端抓取后冻结成 HTML 快照：脚本不进入编辑画布，外链 CSS、图片和字体通过 `<base>` 保持相对路径。不会先训练 UI 检测模型，也不会把大型图片分层模型放进每次导入的主链路。
 
+## 生产加固（2026-08）
+
+- **自包含导出**：导出时服务端下载所有可及资源（样式表、图片、字体、favicon、CSS `url()`/`@import`）并内联为 `data:` URI / `<style>`，产出单文件 HTML；无法内联的资源保留为绝对 URL 并附警告。
+- **响应式自动适配**：导入时对 1440 / 768 / 375 三个视口做真实重排测量，自动生成移动端媒体查询——多列网格塌缩为单列、nowrap flex 换行、固定宽度容器流化、媒体元素收缩。移动端预览不再裁切。
+- **SSRF 防护**：URL 导入与导出资源抓取共用 `lib/server/safe-fetch`——解析 IP 全量校验（私网 / 环回 / 链路本地 / 云元数据）、IP 钉扎防 DNS rebinding、逐跳校验重定向、流式大小上限。`PEACH_ALLOW_PRIVATE=1` 仅供本机测试。
+- **HTML/CSS/SVG 清洗**：所有导入路径剥离脚本与内联 JS，并清除 CSS `expression()`/`behavior`、可执行 `url()`、SVG `foreignObject`/URL 写入动画。
+- **真实像素校验**：`lib/validator/pixel-diff.ts` 解码 PNG 截图做区域感知像素比对，替换占位实现。
+- **回归测试**：vitest 单元测试（`npm run test:unit`）+ Playwright 端到端（`npm run test:e2e`，覆盖导入 / 适配 / 导出 / 编辑回退），GitHub Actions CI（lint → typecheck → 单测 → e2e → build）。
+
 ## 文档
 
 - [产品 PR 稿](docs/product-prd.md)

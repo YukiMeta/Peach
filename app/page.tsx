@@ -12,7 +12,14 @@ import {
 import { parseFullDocument } from '@/lib/importer/html-importer';
 import { compileVisualAST } from '@/lib/vast/compiler';
 import type { VisualAST } from '@/lib/vast/types';
-import { captureFullSnapshot } from '@/lib/snapshot/dom-snapshot';
+import {
+  captureAllViewports,
+  captureFullSnapshot,
+  settleLayout,
+} from '@/lib/snapshot/dom-snapshot';
+import type { ViewportSize } from '@/lib/snapshot/dom-snapshot';
+import { analyzeAndGenerate } from '@/lib/responsive/adaptive';
+import { applyAdaptiveCSS } from '@/lib/responsive/auto-fit';
 import type { EditCommand } from '@/lib/editor/commands';
 import {
   createEditHistory,
@@ -42,6 +49,13 @@ export default function EditorPage() {
   const [expandedModules, setExpandedModules] = useState<Set<string>>(new Set());
   const [revision, setRevision] = useState(0);
   const [previewMode, setPreviewMode] = useState<'desktop' | 'mobile'>('desktop');
+  const [responsiveCount, setResponsiveCount] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+
+  // The URL that relative resource paths resolve against (for export
+  // inlining); local file/paste imports have none.
+  const sourceBaseUrlRef = useRef<string | null>(null);
 
   // ── Legacy AI generation ────────────────────────────────────
   const [showGenerationModal, setShowGenerationModal] = useState(false);
@@ -52,21 +66,24 @@ export default function EditorPage() {
   const historyRef = useRef(createEditHistory());
 
   // ── Snapshot capture: iframe DOM → PageSnapshot → VisualAST ──
-  const captureSnapshot = useCallback((iframe: HTMLIFrameElement, expandAll: boolean) => {
-    const doc = iframe.contentDocument;
-    if (!doc) return;
-    try {
-      const snapshot = captureFullSnapshot(doc, 'desktop');
-      const nextAst = compileVisualAST(snapshot);
-      setAst(nextAst);
-      if (expandAll) {
-        setExpandedModules(new Set(nextAst.modules.map((m) => m.id)));
+  const captureSnapshot = useCallback(
+    (iframe: HTMLIFrameElement, expandAll: boolean, viewport: ViewportSize = 'desktop') => {
+      const doc = iframe.contentDocument;
+      if (!doc) return;
+      try {
+        const snapshot = captureFullSnapshot(doc, viewport);
+        const nextAst = compileVisualAST(snapshot);
+        setAst(nextAst);
+        if (expandAll) {
+          setExpandedModules(new Set(nextAst.modules.map((m) => m.id)));
+        }
+        setRevision((r) => r + 1);
+      } catch (err) {
+        console.error('[Peach] snapshot capture failed:', err);
       }
-      setRevision((r) => r + 1);
-    } catch (err) {
-      console.error('[Peach] snapshot capture failed:', err);
-    }
-  }, []);
+    },
+    [],
+  );
 
   // ── Command dispatch: push history → apply to iframe → re-capture ──
   const handleCommand = useCallback(
@@ -119,6 +136,7 @@ export default function EditorPage() {
     html: string,
     source: string,
     baseUrl?: string,
+    warnings: string[] = [],
   ) => {
     setIsImporting(true);
     setImportError(null);
@@ -130,10 +148,12 @@ export default function EditorPage() {
       }
       setHtmlCleaned(wrapFullHTML(result.headHTML, result.bodyHTML, result.title));
       setSourceName(source);
-      setImportWarnings(result.warnings);
+      sourceBaseUrlRef.current = baseUrl ?? null;
+      setImportWarnings([...result.warnings, ...warnings]);
       setAst(null);
       setSelectedNodeId(null);
       setRevision(0);
+      setResponsiveCount(0);
       historyRef.current.reset();
       setIsImported(true);
     } catch (err) {
@@ -157,6 +177,7 @@ export default function EditorPage() {
       const payload = (await response.json()) as {
         html?: string;
         sourceUrl?: string;
+        warnings?: string[];
         error?: string;
       };
       if (!response.ok || !payload.html) {
@@ -171,7 +192,10 @@ export default function EditorPage() {
       } catch {
         // Keep the user-entered URL as a visible source label if it is unusual.
       }
-      await handleImport(payload.html, sourceName, sourceUrl);
+
+      // The server returns an already-sanitized, wrapped document —
+      // importing it verbatim instead of re-parsing keeps the two sides in sync.
+      await handleImport(payload.html, sourceName, sourceUrl, payload.warnings ?? []);
     } catch (err) {
       console.error('[Peach] URL import failed:', err);
       setImportError(err instanceof Error ? err.message : '网页抓取失败');
@@ -180,17 +204,53 @@ export default function EditorPage() {
     }
   }, [handleImport]);
 
-  // ── iframe ready: store ref + first real capture ────────────
+  // ── iframe ready: multi-viewport capture + responsive auto-fit ──
   const handleIframeReady = useCallback(
     (iframe: HTMLIFrameElement) => {
       iframeRef.current = iframe;
-      captureSnapshot(iframe, true);
+      void (async () => {
+        try {
+          const snapshot = await captureAllViewports(iframe);
+          const doc = iframe.contentDocument;
+          if (!snapshot || !doc) return;
+
+          // Auto-fit: analyze real desktop→mobile layout difference and
+          // inject adaptive CSS so the mobile preview genuinely reflows.
+          const { fixes, css } = analyzeAndGenerate(snapshot);
+          if (fixes.length > 0) {
+            applyAdaptiveCSS(doc, fixes, css);
+            setResponsiveCount(fixes.length);
+            await settleLayout(doc);
+          } else {
+            setResponsiveCount(0);
+          }
+
+          captureSnapshot(iframe, true, 'desktop');
+        } catch (err) {
+          console.error('[Peach] initial multi-viewport capture failed:', err);
+        }
+      })();
     },
     [captureSnapshot],
   );
 
-  // ── Export: standalone HTML, editor artifacts stripped ──────
-  const handleExport = useCallback(() => {
+  // ── Preview toggle: re-capture at the new viewport once it reflows ──
+  useEffect(() => {
+    const iframe = iframeRef.current;
+    const doc = iframe?.contentDocument;
+    if (!iframe || !doc || !isImported) return;
+
+    let cancelled = false;
+    void settleLayout(doc).then(() => {
+      if (!cancelled) captureSnapshot(iframe, false, previewMode);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewMode, isImported, captureSnapshot]);
+
+  // ── Export: self-contained HTML via the server inliner ──────
+  const handleExport = useCallback(async () => {
     const doc = iframeRef.current?.contentDocument;
     if (!doc?.documentElement) return;
 
@@ -199,18 +259,54 @@ export default function EditorPage() {
     clone.querySelectorAll('[data-peach-highlight]').forEach((el) => el.removeAttribute('data-peach-highlight'));
 
     const html = '<!DOCTYPE html>\n' + clone.outerHTML;
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    const filename = (sourceName || 'peach-export')
-      .replace(/[^a-z0-9._-]+/gi, '-')
-      .replace(/^-+|-+$/g, '') || 'peach-export';
-    a.download = `${filename.replace(/\.html?$/i, '')}.html`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    setExporting(true);
+    setExportNotice(null);
+    try {
+      const response = await fetch('/api/export', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          html,
+          sourceUrl: sourceBaseUrlRef.current ?? undefined,
+        }),
+      });
+      const payload = (await response.json()) as {
+        html?: string;
+        warnings?: string[];
+        stats?: { inlined: number; bytes: number };
+        error?: string;
+      };
+      if (!response.ok || !payload.html) {
+        throw new Error(payload.error || '导出失败');
+      }
+
+      const blob = new Blob([payload.html], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const filename = (sourceName || 'peach-export')
+        .replace(/[^a-z0-9._-]+/gi, '-')
+        .replace(/^-+|-+$/g, '') || 'peach-export';
+      a.download = `${filename.replace(/\.html?$/i, '')}.html`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
+      const skipped = payload.warnings?.length ?? 0;
+      const inlined = payload.stats?.inlined ?? 0;
+      setExportNotice(
+        skipped > 0
+          ? `已导出（内联 ${inlined} 个资源，${skipped} 个保留外链）`
+          : `已导出（内联 ${inlined} 个资源）`,
+      );
+      window.setTimeout(() => setExportNotice(null), 6000);
+    } catch (err) {
+      console.error('[Peach] export failed:', err);
+      setExportNotice(err instanceof Error ? err.message : '导出失败');
+    } finally {
+      setExporting(false);
+    }
   }, [sourceName]);
 
   // ── Legacy AI generation (kept, non-blocking) ───────────────
@@ -299,6 +395,14 @@ export default function EditorPage() {
               <span className="text-sm text-gray-500 truncate max-w-[200px]">
                 {sourceName}
               </span>
+              {responsiveCount > 0 && (
+                <span
+                  className="text-xs text-emerald-600 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5 flex-shrink-0"
+                  title={`已自动生成 ${responsiveCount} 条移动端自适应规则（网格堆叠 / 换行 / 流体宽度），可在移动端预览中查看`}
+                >
+                  已适配移动端 · {responsiveCount} 处
+                </span>
+              )}
             </>
           )}
         </div>
@@ -356,10 +460,11 @@ export default function EditorPage() {
               {/* Export */}
               <button
                 onClick={handleExport}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-900 text-white rounded-lg text-xs font-medium hover:bg-gray-800"
+                disabled={exporting}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-900 text-white rounded-lg text-xs font-medium hover:bg-gray-800 disabled:opacity-50"
               >
                 <Download className="w-3.5 h-3.5" />
-                导出
+                {exporting ? '导出中…' : '导出'}
               </button>
             </>
           )}
@@ -393,6 +498,11 @@ export default function EditorPage() {
             {isImported && importWarnings.length > 0 && (
               <div className={`absolute left-3 right-3 z-20 rounded-lg border border-amber-200 bg-amber-50/95 px-3 py-2 text-xs text-amber-800 shadow-sm ${importError ? 'top-12' : 'top-3'}`}>
                 {importWarnings.join(' ')}
+              </div>
+            )}
+            {isImported && exportNotice && (
+              <div className="absolute left-3 right-3 z-20 rounded-lg border border-emerald-200 bg-emerald-50/95 px-3 py-2 text-xs text-emerald-700 shadow-sm top-3">
+                {exportNotice}
               </div>
             )}
             {isImported ? (
