@@ -418,9 +418,7 @@ export function compileVisualAST(
       layout: {
         mode: mapFormattingContextToMode(layout?.formattingContext || 'none'),
         formattingContextId: layout?.formattingContext || 'none',
-        geometryByViewport: layout ? {
-          desktop: layout.boundingBox,
-        } : {},
+        geometryByViewport: geometryForAllViewports(snapshot, vastId),
         zIndex: computedStyle?.zIndex,
       },
       content: {
@@ -456,11 +454,11 @@ export function compileVisualAST(
   const modules = groupModules(snapshot, nodes);
 
   // Assign module IDs to nodes
-  for (const module of modules) {
-    for (const nodeId of module.childNodeIds) {
+  for (const visualModule of modules) {
+    for (const nodeId of visualModule.childNodeIds) {
       const node = nodes.get(nodeId);
       if (node) {
-        node.moduleId = module.id;
+        node.moduleId = visualModule.id;
       }
     }
   }
@@ -479,6 +477,19 @@ export function compileVisualAST(
 }
 
 // ── Helpers ──────────────────────────────────────────────────
+
+/** Collect the node's bounding box for every viewport present in the snapshot. */
+function geometryForAllViewports(
+  snapshot: PageSnapshot,
+  nodeId: string,
+): Record<string, { x: number; y: number; width: number; height: number }> {
+  const geometry: Record<string, { x: number; y: number; width: number; height: number }> = {};
+  for (const [viewport, layouts] of snapshot.layouts) {
+    const layout = layouts.get(nodeId);
+    if (layout) geometry[viewport] = layout.boundingBox;
+  }
+  return geometry;
+}
 
 function buildSelector(domNode: DOMNodeSnapshot): string {
   if (domNode.attributes.id) return `#${domNode.attributes.id}`;

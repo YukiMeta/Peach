@@ -89,44 +89,268 @@ export function createReplaceImageCommand(nodeId: string, newSrc: string): EditC
 
 // ── Geometry transforms ──────────────────────────────────────
 
+/**
+ * Move strategy, decided on first apply from the element's live layout
+ * context. Transform is the pixel-exact fallback; flow contexts get real
+ * layout moves so siblings reflow around the element instead of it floating
+ * above them.
+ */
+type MoveStrategy =
+  | 'transform' // absolute/fixed or already transformed — translate(dx, dy)
+  | 'order' // flex/grid item moved along the main axis — re-rank via `order`
+  | 'margin' // cross-axis or block horizontal shift — margin offset
+  | 'sibling'; // block vertical shift — reorder among siblings
+
+interface MoveCapture {
+  transform?: TransformState;
+  /** order strategy: childVastId → previous inline `order` value. */
+  previousOrders?: Map<string, string>;
+  previousMarginTop?: string;
+  previousMarginLeft?: string;
+  previousSiblingId?: string | null;
+  parentId?: string;
+}
+
+/**
+ * Create a flow-aware move command. Same API as before, but elements in
+ * flow / flex / grid contexts now move with real layout properties:
+ *   - flex/grid item on the main axis → `order` re-rank (siblings reflow),
+ *   - cross-axis → `margin` offset,
+ *   - block flow vertical → sibling reorder,
+ *   - block flow horizontal → `margin-left` offset,
+ *   - absolutely positioned / already transformed → CSS transform.
+ */
 export function createMoveCommand(nodeId: string, dx: number, dy: number): EditCommand {
-  let oldTransform: TransformState | undefined;
+  let strategy: MoveStrategy | undefined;
+  let captured: MoveCapture | undefined;
+
   return {
     kind: 'move',
     label: '移动',
     apply(doc) {
       const el = queryById(doc, nodeId);
       if (!el) return;
-      if (oldTransform === undefined) oldTransform = readTransform(el);
-      el.style.transform = buildTransform({
-        ...oldTransform,
-        translateX: oldTransform.translateX + dx,
-        translateY: oldTransform.translateY + dy,
-      });
+      if (!strategy) {
+        strategy = detectMoveStrategy(el, dx, dy);
+        captured = captureMoveState(el, strategy);
+      }
+      applyMove(el, strategy, dx, dy);
     },
     undo(doc) {
       const el = queryById(doc, nodeId);
-      if (el && oldTransform) el.style.transform = buildTransform(oldTransform);
+      if (!el || !strategy || !captured) return;
+      restoreMove(el, strategy, captured);
     },
   };
+}
+
+function detectMoveStrategy(el: HTMLElement, dx: number, dy: number): MoveStrategy {
+  const view = el.ownerDocument.defaultView;
+  if (!view) return 'transform';
+  const cs = view.getComputedStyle(el);
+
+  if (cs.position === 'absolute' || cs.position === 'fixed') return 'transform';
+  if ((el.style.transform || '') !== '' && (el.style.transform || '') !== 'none') {
+    return 'transform';
+  }
+
+  const parent = el.parentElement;
+  const pcs = parent ? view.getComputedStyle(parent) : null;
+  const dominant: 'x' | 'y' = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+
+  if (pcs && (pcs.display === 'flex' || pcs.display === 'inline-flex')) {
+    const column =
+      pcs.flexDirection === 'column' || pcs.flexDirection === 'column-reverse';
+    const mainAxis: 'x' | 'y' = column ? 'y' : 'x';
+    return dominant === mainAxis ? 'order' : 'margin';
+  }
+  if (pcs && (pcs.display === 'grid' || pcs.display === 'inline-grid')) {
+    const flowColumn = (pcs.gridAutoFlow || '').includes('column');
+    const mainAxis: 'x' | 'y' = flowColumn ? 'y' : 'x';
+    return dominant === mainAxis ? 'order' : 'margin';
+  }
+
+  return dominant === 'y' ? 'sibling' : 'margin';
+}
+
+function captureMoveState(el: HTMLElement, strategy: MoveStrategy): MoveCapture {
+  if (strategy === 'transform') {
+    return { transform: readTransform(el) };
+  }
+  if (strategy === 'order') {
+    const parent = el.parentElement;
+    const previousOrders = new Map<string, string>();
+    if (parent) {
+      for (const child of Array.from(parent.children)) {
+        const id = child.getAttribute('data-vast-id');
+        if (id) previousOrders.set(id, (child as HTMLElement).style.order || '');
+      }
+    }
+    return { previousOrders };
+  }
+  if (strategy === 'margin') {
+    return {
+      previousMarginTop: el.style.marginTop || '',
+      previousMarginLeft: el.style.marginLeft || '',
+    };
+  }
+  // sibling
+  const prev = el.previousElementSibling;
+  return {
+    previousSiblingId: prev ? prev.getAttribute('data-vast-id') ?? null : null,
+    parentId: el.parentElement?.getAttribute('data-vast-id') ?? '',
+  };
+}
+
+function applyMove(el: HTMLElement, strategy: MoveStrategy, dx: number, dy: number): void {
+  if (strategy === 'transform') {
+    const old = readTransform(el);
+    el.style.transform = buildTransform({
+      ...old,
+      translateX: old.translateX + dx,
+      translateY: old.translateY + dy,
+    });
+    return;
+  }
+
+  if (strategy === 'order') {
+    const parent = el.parentElement;
+    if (!parent) return;
+    const view = el.ownerDocument.defaultView;
+    if (!view) return;
+    const pcs = view.getComputedStyle(parent);
+    const vertical =
+      pcs.flexDirection === 'column' ||
+      pcs.flexDirection === 'column-reverse' ||
+      (pcs.gridAutoFlow || '').includes('column');
+
+    // Rank every child (element included) by its center on the main axis;
+    // CSS order indexes the whole sibling list, so all children are
+    // re-ranked together and the layout reflows around the moved element.
+    const items = Array.from(parent.children).map((child) => {
+      const rect = child.getBoundingClientRect();
+      const center = vertical
+        ? rect.top + rect.height / 2
+        : rect.left + rect.width / 2;
+      return { child, center, id: child.getAttribute('data-vast-id') ?? '' };
+    });
+    // Nudge the moved element's center by the drag delta before ranking.
+    const self = items.find((item) => item.child === el);
+    if (self) self.center += vertical ? dy : dx;
+
+    items.sort((a, b) => a.center - b.center);
+    items.forEach((item, index) => {
+      (item.child as HTMLElement).style.order = String(index);
+    });
+    return;
+  }
+
+  if (strategy === 'margin') {
+    const dominant: 'x' | 'y' = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+    if (dominant === 'x') {
+      el.style.marginLeft = addPx(el.style.marginLeft, dx);
+    } else {
+      el.style.marginTop = addPx(el.style.marginTop, dy);
+    }
+    return;
+  }
+
+  // sibling: insert the element at the rank its dragged center lands in.
+  const parent = el.parentElement;
+  if (!parent) return;
+  const view = el.ownerDocument.defaultView;
+  if (!view) return;
+  const elRect = el.getBoundingClientRect();
+  const draggedCenter = elRect.top + elRect.height / 2 + dy;
+  const siblings = Array.from(parent.children).filter((child) => child !== el);
+
+  let insertBefore: Element | null = null;
+  for (const sibling of siblings) {
+    const rect = sibling.getBoundingClientRect();
+    if (rect.top + rect.height / 2 >= draggedCenter) {
+      insertBefore = sibling;
+      break;
+    }
+  }
+  parent.insertBefore(el, insertBefore);
+}
+
+function restoreMove(el: HTMLElement, strategy: MoveStrategy, captured: MoveCapture): void {
+  if (strategy === 'transform') {
+    el.style.transform = buildTransform(captured.transform || {
+      translateX: 0,
+      translateY: 0,
+      rotateDeg: 0,
+      scaleX: 1,
+      scaleY: 1,
+    });
+    return;
+  }
+  if (strategy === 'order') {
+    const parent = el.parentElement;
+    if (!parent || !captured.previousOrders) return;
+    for (const child of Array.from(parent.children)) {
+      const id = child.getAttribute('data-vast-id');
+      if (id && captured.previousOrders.has(id)) {
+        (child as HTMLElement).style.order = captured.previousOrders.get(id)!;
+      }
+    }
+    return;
+  }
+  if (strategy === 'margin') {
+    el.style.marginTop = captured.previousMarginTop ?? '';
+    el.style.marginLeft = captured.previousMarginLeft ?? '';
+    return;
+  }
+  // sibling: put the element back after its previously-previous sibling.
+  const parent = captured.parentId ? queryById(el.ownerDocument, captured.parentId) : el.parentElement;
+  if (!parent) return;
+  const previous = captured.previousSiblingId
+    ? queryById(el.ownerDocument, captured.previousSiblingId)
+    : null;
+  parent.insertBefore(el, previous ? previous.nextSibling : parent.firstChild);
+}
+
+function addPx(current: string, delta: number): string {
+  const value = current ? parseFloat(current) : 0;
+  const next = (Number.isNaN(value) ? 0 : value) + delta;
+  return `${Math.round(next * 100) / 100}px`;
 }
 
 export function createResizeCommand(nodeId: string, newBox: Box): EditCommand {
   let oldBox: Box | undefined;
   let mode: 'reflow' | 'transform' | undefined;
+  let oldInline: { width?: string; height?: string; left?: string; top?: string } | undefined;
   return {
     kind: 'resize',
     label: '调整大小',
     apply(doc) {
       const el = queryById(doc, nodeId);
       if (!el) return;
-      if (oldBox === undefined) oldBox = readBox(el);
+      if (oldBox === undefined) {
+        oldBox = readBox(el);
+        oldInline = {
+          width: el.style.width || undefined,
+          height: el.style.height || undefined,
+          left: el.style.left || undefined,
+          top: el.style.top || undefined,
+        };
+      }
       if (mode === undefined) mode = resizeMode(el);
       applyBox(el, newBox, mode);
     },
     undo(doc) {
       const el = queryById(doc, nodeId);
-      if (el && oldBox && mode) applyBox(el, oldBox, mode);
+      if (!el || mode === undefined) return;
+      if (mode === 'reflow' && oldInline) {
+        // Restore the exact inline values so `auto`/unset widths survive undo.
+        el.style.width = oldInline.width ?? '';
+        el.style.height = oldInline.height ?? '';
+        el.style.left = oldInline.left ?? '';
+        el.style.top = oldInline.top ?? '';
+      } else if (oldBox) {
+        applyBox(el, oldBox, mode);
+      }
     },
   };
 }
@@ -383,13 +607,24 @@ function insertAt(parent: Element, el: Element, index?: number): void {
   parent.insertBefore(el, children[Math.max(0, index)] ?? null);
 }
 
-/** Pick a resize strategy: reflow for img/empty decoration, transform otherwise. */
+/**
+ * Pick a resize strategy.
+ *
+ * Flow-context elements (static position, non-inline display) get real
+ * width/height changes so their content and siblings reflow. Transform is
+ * reserved for elements that already carry a transform (translate/rotate/
+ * scale must compose with the existing state) and inline boxes, which
+ * ignore width/height.
+ */
 function resizeMode(el: HTMLElement): 'reflow' | 'transform' {
-  const tag = el.tagName.toLowerCase();
-  if (tag === 'img' || tag === 'svg' || tag === 'canvas' || tag === 'video' || tag === 'picture') {
-    return 'reflow';
-  }
-  return (el.textContent || '').trim() ? 'transform' : 'reflow';
+  const style = el.style.transform || '';
+  if (style !== '' && style !== 'none') return 'transform';
+
+  const view = el.ownerDocument.defaultView;
+  const cs = view ? view.getComputedStyle(el) : null;
+  if (cs && (cs.display === 'inline' || cs.display === 'contents')) return 'transform';
+
+  return 'reflow';
 }
 
 /** Highest numeric `v<n>` id currently present in the document. */

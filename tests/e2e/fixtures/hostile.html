@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <style>
+    body { background: url("javascript:alert(1)") #fff; }
+    .evil { width: expression(document.body.clientWidth); }
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
+    <script>document.title = 'pwned';</script>
+    <a xlink:href="javascript:alert(1)"><text>boom</text></a>
+    <foreignObject><div>hostile html</div></foreignObject>
+    <set attributeName="href" to="javascript:alert(2)" />
+  </svg>
+  <img src="/pixel.png" alt="">
+</body>
+</html>

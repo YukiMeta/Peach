@@ -17,10 +17,10 @@
 
 import * as parse5 from 'parse5';
 import type { DefaultTreeAdapterMap } from 'parse5';
+import { sanitizeCssText, sanitizeSvgTree } from './sanitize';
 
 type Document = DefaultTreeAdapterMap['document'];
 type Element = DefaultTreeAdapterMap['element'];
-type TextNode = DefaultTreeAdapterMap['textNode'];
 type ChildNode = DefaultTreeAdapterMap['childNode'];
 
 // ── Import Result ────────────────────────────────────────────
@@ -47,6 +47,15 @@ export interface ParsedDocument {
   scriptsStripped: number;
 }
 
+export interface ParseFullDocumentOptions {
+  /**
+   * The URL the document was fetched from. When the source has no explicit
+   * <base>, a synthetic one is inserted so relative CSS, image and font URLs
+   * continue to work inside the preview iframe and in the exported HTML.
+   */
+  baseUrl?: string;
+}
+
 // ── HTML Cleaning ────────────────────────────────────────────
 
 /**
@@ -70,13 +79,27 @@ const KEEP_HEAD_TAGS = new Set(['style', 'link', 'base']);
  * Parse a full HTML document and return the pieces needed to rebuild a clean
  * document: preserved head children, the outer-serialized body, and diagnostics.
  */
-export function parseFullDocument(rawHTML: string): ParsedDocument {
+export function parseFullDocument(
+  rawHTML: string,
+  options: ParseFullDocumentOptions = {},
+): ParsedDocument {
   const warnings: string[] = [];
   const sourceHash = hashString(rawHTML);
 
   const document = parse5.parse(rawHTML, {
     sourceCodeLocationInfo: true,
   });
+
+  // ── Security sanitization: CSS execution vectors + hostile SVG ──
+  // Applied to the parsed tree so every import path (URL / file / paste)
+  // gets the same cleaning, in addition to the script stripping below.
+  const sanitizeStats = sanitizeParsedTree(document);
+  if (sanitizeStats.cssStyles > 0) {
+    warnings.push(`已从样式表中移除 ${sanitizeStats.cssStyles} 处危险 CSS`);
+  }
+  if (sanitizeStats.svgNodes > 0) {
+    warnings.push(`已从 SVG 中移除 ${sanitizeStats.svgNodes} 处危险节点或属性`);
+  }
 
   const htmlNode = findChild(document, 'html');
   const headNode = htmlNode ? findChild(htmlNode, 'head') : null;
@@ -107,7 +130,15 @@ export function parseFullDocument(rawHTML: string): ParsedDocument {
         const name = attr(child, 'name')?.toLowerCase() ?? '';
         const httpEquiv = attr(child, 'http-equiv')?.toLowerCase() ?? '';
         // charset / viewport / refresh are re-supplied by wrapFullHTML.
-        if (name === 'viewport' || name === 'charset' || httpEquiv === 'refresh') continue;
+        // A source page's CSP is tied to its original response and can blank
+        // external CSS/assets when the frozen copy runs in the editor iframe.
+        if (
+          name === 'viewport' ||
+          name === 'charset' ||
+          httpEquiv === 'refresh' ||
+          httpEquiv === 'content-security-policy' ||
+          httpEquiv === 'content-security-policy-report-only'
+        ) continue;
         headHTML += parse5.serializeOuter(child);
         continue;
       }
@@ -115,7 +146,12 @@ export function parseFullDocument(rawHTML: string): ParsedDocument {
         // A <base href> makes the page's relative URLs resolvable in the iframe.
         const href = attr(child, 'href');
         if (href && href.trim()) {
-          headHTML += parse5.serializeOuter(child);
+          const resolvedHref = options.baseUrl
+            ? resolveURL(href.trim(), options.baseUrl)
+            : null;
+          headHTML += resolvedHref
+            ? `<base href="${escapeAttribute(resolvedHref)}">`
+            : parse5.serializeOuter(child);
           hasBaseTag = true;
         }
         continue;
@@ -125,6 +161,17 @@ export function parseFullDocument(rawHTML: string): ParsedDocument {
         continue;
       }
       // Unknown head elements — drop.
+    }
+  }
+
+  // A fetched URL is the missing piece of context for relative assets. Keep
+  // the document's own <base> when it has one; otherwise make the fetch URL
+  // explicit before any stylesheet or preload is evaluated by the iframe.
+  if (!hasBaseTag && options.baseUrl) {
+    const normalizedBase = normalizeBaseUrl(options.baseUrl);
+    if (normalizedBase) {
+      headHTML = `<base href="${escapeAttribute(normalizedBase)}">` + headHTML;
+      hasBaseTag = true;
     }
   }
 
@@ -184,9 +231,85 @@ function isElement(node: ChildNode): node is Element {
   return 'tagName' in node;
 }
 
+/**
+ * Walk the parsed tree and apply security sanitization:
+ *   - `<style>` text runs through the CSS sanitizer (expression/behavior/
+ *     executable url() removed).
+ *   - SVG subtrees drop foreignObject, URL-writing animations, and
+ *     javascript: attribute values.
+ */
+function sanitizeParsedTree(root: Element | Document): {
+  cssStyles: number;
+  svgNodes: number;
+} {
+  let cssStyles = 0;
+  let svgNodes = 0;
+
+  function walk(parent: Element | Document): void {
+    for (const child of parent.childNodes || []) {
+      if (!isElement(child)) continue;
+      if (child.tagName === 'style') {
+        const textChildren = (child.childNodes || []).filter(
+          (n): n is DefaultTreeAdapterMap['textNode'] =>
+            !isElement(n) && 'value' in n,
+        );
+        const raw = textChildren.map((t) => t.value || '').join('');
+        const cleaned = sanitizeCssText(raw);
+        if (cleaned !== raw) {
+          cssStyles++;
+          if (textChildren.length > 0) {
+            textChildren[0].value = cleaned;
+            child.childNodes = [textChildren[0]];
+          }
+        }
+      }
+      if (
+        child.tagName === 'svg' ||
+        child.namespaceURI === 'http://www.w3.org/2000/svg'
+      ) {
+        svgNodes += sanitizeSvgTree(child);
+      }
+      walk(child);
+    }
+  }
+
+  walk(root);
+  return { cssStyles, svgNodes };
+}
+
 function attr(el: Element, name: string): string | undefined {
   const found = (el.attrs || []).find((a) => a.name === name);
   return found?.value;
+}
+
+function normalizeBaseUrl(value: string): string | null {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    url.hash = '';
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+function resolveURL(value: string, baseUrl: string): string | null {
+  try {
+    const resolved = new URL(value, baseUrl);
+    if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return null;
+    resolved.hash = '';
+    return resolved.toString();
+  } catch {
+    return null;
+  }
+}
+
+function escapeAttribute(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 function findChild(parent: Element | Document, tagName: string): Element | null {
@@ -254,7 +377,15 @@ function stripInlineJs(root: Element): number {
         count++;
         continue;
       }
-      if (a.name === 'href' || a.name === 'src' || a.name === 'action') {
+      if (
+        a.name === 'href' ||
+        a.name === 'xlink:href' ||
+        a.name === 'src' ||
+        a.name === 'action' ||
+        a.name === 'formaction' ||
+        a.name === 'poster' ||
+        a.name === 'data'
+      ) {
         const v = (a.value || '').trim().toLowerCase();
         if (v.startsWith('javascript:') || v.startsWith('vbscript:')) {
           count++;

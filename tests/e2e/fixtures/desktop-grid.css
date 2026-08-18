@@ -1,0 +1,42 @@
+/* Deliberately non-responsive: fixed-width grid that overflows at 375px. */
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+}
+.topbar {
+  width: 1200px;
+  margin: 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 24px;
+}
+.topbar nav a {
+  margin-left: 16px;
+  color: #334155;
+  text-decoration: none;
+}
+.grid {
+  width: 1200px;
+  margin: 24px auto;
+  display: grid;
+  grid-template-columns: 360px 360px 360px;
+  gap: 24px;
+}
+.card {
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 16px;
+}
+.card img {
+  width: 320px;
+  height: 180px;
+  background: #e2e8f0;
+  border-radius: 8px;
+}
+footer {
+  width: 1200px;
+  margin: 0 auto;
+  padding: 16px 24px;
+  color: #64748b;
+}
