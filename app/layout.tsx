@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Peach 🍑 - 像画 PPT 一样画 HTML",
-  description: "面向已有 HTML 的 AI 原生可视化编辑器。模型负责看懂，Layout 系统负责不把页面改坏。",
+  title: "Peach 🍑 - HTML 可视化编辑与 PPTX 一键导出",
+  description: "面向已有 HTML 的可视化编辑器：点击直接改字换图、删改模块不崩版，一键导出干净 HTML 或可编辑 PPTX 幻灯片。",
 };
 
 export default function RootLayout({
@@ -12,7 +12,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="h-full antialiased">
+    <html lang="zh-CN" className="h-full antialiased">
       <body className="min-h-full flex flex-col">{children}</body>
     </html>
   );

@@ -8,7 +8,10 @@ import {
   Download,
   Monitor,
   Smartphone,
+  Presentation,
+  Loader2,
 } from 'lucide-react';
+import { exportDocumentToPptx } from '@/lib/exporter';
 import { parseFullDocument } from '@/lib/importer/html-importer';
 import { compileVisualAST } from '@/lib/vast/compiler';
 import type { VisualAST } from '@/lib/vast/types';
@@ -41,9 +44,11 @@ export default function EditorPage() {
   const [revision, setRevision] = useState(0);
   const [previewMode, setPreviewMode] = useState<'desktop' | 'mobile'>('desktop');
 
-  // ── Legacy AI generation ────────────────────────────────────
+  // ── Legacy AI generation & PPTX export state ────────────────
   const [showGenerationModal, setShowGenerationModal] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isExportingPptx, setIsExportingPptx] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   // ── Mutable refs (live iframe + command history) ────────────
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -167,6 +172,26 @@ export default function EditorPage() {
     a.remove();
     URL.revokeObjectURL(url);
   }, [sourceName]);
+
+  // ── Export: Editable 16:9 PowerPoint (.pptx) ────────────────
+  const handleExportPptx = useCallback(async () => {
+    const doc = iframeRef.current?.contentDocument;
+    if (!doc?.body || isExportingPptx) return;
+
+    setIsExportingPptx(true);
+    setExportNotice(null);
+    try {
+      const result = await exportDocumentToPptx(doc, sourceName);
+      setExportNotice(`已导出 ${result.slideCount} 页可编辑 PPTX (${result.filename})`);
+      window.setTimeout(() => setExportNotice(null), 4500);
+    } catch (err) {
+      console.error('[Peach] PPTX export failed:', err);
+      setExportNotice('PPTX 导出失败，请检查页面内容后重试');
+      window.setTimeout(() => setExportNotice(null), 4500);
+    } finally {
+      setIsExportingPptx(false);
+    }
+  }, [sourceName, isExportingPptx]);
 
   // ── Legacy AI generation (kept, non-blocking) ───────────────
   const handleGenerate = useCallback(
@@ -308,18 +333,36 @@ export default function EditorPage() {
 
               <div className="h-5 w-px bg-gray-200" />
 
-              {/* Export */}
+              {/* Export PPTX & HTML */}
+              <button
+                onClick={handleExportPptx}
+                disabled={isExportingPptx}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-orange-500 text-white rounded-lg text-xs font-medium hover:bg-orange-600 disabled:opacity-60 transition-colors"
+                title="一键将当前 HTML 转为可编辑 16:9 PPTX 幻灯片"
+              >
+                {isExportingPptx ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Presentation className="w-3.5 h-3.5" />
+                )}
+                {isExportingPptx ? '导出中...' : '导出 PPTX'}
+              </button>
               <button
                 onClick={handleExport}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-900 text-white rounded-lg text-xs font-medium hover:bg-gray-800"
               >
                 <Download className="w-3.5 h-3.5" />
-                导出
+                导出 HTML
               </button>
             </>
           )}
         </div>
       </header>
+      {exportNotice && (
+        <div className="bg-gray-900 text-white text-xs px-4 py-2 text-center flex-shrink-0">
+          {exportNotice}
+        </div>
+      )}
 
       {/* Main Content */}
       <div className="flex-1 flex overflow-hidden">
