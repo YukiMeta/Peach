@@ -1,68 +1,63 @@
 <p align="center">
-  <img src="brand/peach/svg/peach-wordmark-horizontal.svg" alt="Peach by Luckie" width="620" />
+  <img src="brand/peach/svg/peach-wordmark-horizontal.svg" alt="Peach Visual HTML Editor" width="620" />
 </p>
 
 # Peach 🍑
 
-> 像画 PPT 一样画 HTML。
+> Edit existing HTML like slides — and export clean HTML or editable `.pptx` decks.
 
-Peach 是 Luckie 推出的、面向 **已有 HTML** 的 AI 原生可视化编辑器。名字既来自桃子的品牌意象，也呼应 **Patch**——每一次修改都是一个精准的局部 patch，只改你动的那部分。它不把“重新生成整页”当作修改，而是在 DOM/CSS 与用户意图之间建立 Visual AST，通过 Typed Patch、浏览器原生 Reflow 和逐次验证，让用户稳定修改文字、图片、模块和布局。
+Peach is an open-source, DOM-first visual editor for **existing HTML pages** (including AI-generated landing pages, one-pagers, and HTML slide decks). The name echoes **Patch**: instead of regenerating an entire page when you only want to tweak a headline, swap an image, or delete a block, Peach compiles the live DOM into a **Visual AST** and applies localized, layout-safe patches with full undo/redo.
 
-## 产品目标
+### Key Capabilities
 
-生成网页已经很便宜，可靠地修改网页仍然很贵。Peach 希望做到：
+- **Paste or upload any HTML**: Works with full HTML documents, snippets, and AI-generated pages (includes a 1-click sample slide deck to try immediately).
+- **Direct visual editing**: Click text to edit in place, swap images, duplicate/reorder/delete blocks cleanly without breaking surrounding CSS layout.
+- **Export Clean HTML**: Strips all editor instrumentation attributes (`data-vast-id`, highlight overlays) before download.
+- **Export Editable PPTX (`16:9`)**: Powered by `pptxgenjs`, converts live rendered sections/slides (`.slide`, `[data-slide]`, `<section>`, or auto-paginated views) into native PowerPoint / Keynote shapes, tables, images, rasterized SVGs, and editable text boxes.
 
-- 改叶子，不伤枝干；
-- 改枝干，叶子自动重排；
-- 换皮不换骨；
-- 每一次修改都可预览、可验证、可撤销；
-- 模型负责理解，Layout 系统负责不把页面改坏。
+### Architecture Principles
 
-## 已确认的架构原则
-
-1. **DOM-first，Vision-fallback。**
-2. **Visual AST 是编辑语义层，不是第二份 HTML。**
-3. **浏览器是唯一布局求解器。**
-4. **模型只输出 Typed Patch，不直接重写整页。**
-5. **每次 Patch 都经过结构、布局和像素验证。**
-6. **图片分层/截图重建与正常 HTML 编辑是两条独立管线。**
-
-## 第一阶段范围
-
-第一阶段优先打通一条完整闭环：
+1. **DOM-first, Vision-fallback** — parse the real browser DOM and computed styles directly.
+2. **Visual AST as the edit layer** — semantic grouping without duplicating the source document.
+3. **Browser as the layout solver** — rely on native browser reflow instead of brittle custom layout engines.
+4. **Localized Typed Patches** — every edit is scoped, previewable, and undoable.
 
 ```text
-导入 HTML
-  → 建立 DOM/CSS/Layout Snapshot
-  → 生成 Visual AST
-  → 点击选择
-  → 修改文字 / 替换图片 / 删除模块
-  → 局部验证
+Import HTML
+  → Live DOM / CSS / Layout Snapshot
+  → Visual AST Tree
+  → Click to Edit Text / Swap Images / Reorder or Delete Blocks
   → Undo / Redo
-  → 导出 HTML
+  → Export Clean HTML or Editable .pptx Slides
 ```
 
-不会先训练 UI 检测模型，也不会把大型图片分层模型放进每次导入的主链路。
-
-## 文档
-
-- [产品 PR 稿](docs/product-prd.md)
-- [技术方案 v2.0 定稿](docs/technical-architecture-v2.md)
-- [Peach 品牌视觉规范](brand/peach/brand-guide.html)
-- [品牌资源说明](brand/peach/README.md)
-
-## 当前代码状态
-
-仓库中的现有 Next.js 编辑器是第一版原型，保留用于验证已有交互和实现。其“从零生成 + 固定 Block Schema”理念将逐步迁移到新的 DOM-first 架构，而不是继续作为产品核心。
-
-## 本地运行
+### Quick Start
 
 ```bash
 npm install
 npm run dev
 ```
 
-打开 <http://localhost:3000>。
+Open <http://localhost:3000>.
+
+For static export:
+```bash
+STATIC_EXPORT=1 npm run build
+```
+
+### Documentation
+
+- [Product PRD](docs/product-prd.md)
+- [Technical Architecture v2.0](docs/technical-architecture-v2.md)
+- [Visual Identity Guide](brand/peach/brand-guide.html) · [Brand Assets](brand/peach/README.md)
+
+---
+
+## 中文简介
+
+Peach 是一个面向 **已有 HTML** 的开源可视化编辑器：粘贴或上传任意 HTML 页面，像改 PPT 一样直接点击改字、换图、删改模块而不把原有布局改崩，并支持一键导出**干净 HTML** 或 **原生可编辑的 16:9 PPTX 幻灯片**。
+
+核心原则：**只改这一块，其余保持原样。**
 
 ## License
 
