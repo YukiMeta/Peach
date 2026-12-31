@@ -1,6 +1,6 @@
 # Peach visual identity
 
-Peach is the visual HTML editor by Luckie. The mark combines three ideas:
+Peach is an open-source visual HTML editor. The mark combines three ideas:
 
 - the peach is friendly, tactile and easy to remember;
 - the selection frame represents direct manipulation in a visual editor;
